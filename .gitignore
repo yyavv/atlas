@@ -1,0 +1,48 @@
+node_modules
+dist
+dist-ssr
+.vite
+.turbo
+coverage
+*.tsbuildinfo
+*.local
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# Editor / OS
+.idea/
+.vscode-test/
+*.swp
+*.swo
+*.bak
+*.orig
+*.tmp
+
+# Tauri
+src-tauri/target
+src-tauri/gen
+
+# Rust / build
+target/
+
+# SQLite runtime files
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Local data
+data/
+*.sqlite
+*.sqlite3
+*.db
+
+# env
+.env
+.env.local
+
+# logs
+*.log
+npm-debug.log*

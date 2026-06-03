@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api } from "../services/api.js";
+import { api, waitForLocalServer } from "../services/api.js";
 import { streamChat } from "../services/stream.js";
 
 const STREAM_ID = "__streaming__";
@@ -30,6 +30,8 @@ export const useStore = create((set, get) => ({
   /* ----------------------------- init ------------------------------ */
   async init() {
     try {
+      set({ ready: true });
+      await waitForLocalServer({ retries: 20, delayMs: 250 });
       const [catalog, settings, chats] = await Promise.all([
         api.getCatalog(),
         api.getSettings(),

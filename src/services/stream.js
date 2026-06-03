@@ -3,12 +3,17 @@
 // Uses fetch + ReadableStream to parse Server-Sent Events. Returns an
 // abort() function so the UI can stop generation mid-flight.
 
+const DEFAULT_SERVER_ORIGIN = "http://127.0.0.1:4000";
+const STREAM_URL = import.meta.env.DEV
+  ? "/api/chat/stream"
+  : `${DEFAULT_SERVER_ORIGIN}/api/chat/stream`;
+
 export function streamChat(payload, handlers = {}) {
   const controller = new AbortController();
   const state = { finished: false }; // set once a terminal (done/error) event arrives
 
   const run = async () => {
-    const res = await fetch("/api/chat/stream", {
+    const res = await fetch(STREAM_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

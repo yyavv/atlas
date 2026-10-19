@@ -1,18 +1,26 @@
 import { Router } from 'express'
 import { Settings, ApiKeys, Usage } from '../database/repositories.js'
-import { MODELS, defaultModel } from '../providers/models.js'
-import { listProviders } from '../providers/index.js'
+import { buildCatalog } from '../providers/models.js'
+import { listProviders, providerAvailability } from '../providers/index.js'
+import { clearShowCache } from '../providers/ollamaClient.js'
 
 const router = Router()
 
-// Catalog of models + providers + which providers have keys configured.
-router.get('/catalog', (req, res) => {
-  res.json({
-    models: MODELS,
-    providers: listProviders(),
-    defaultModel: defaultModel().id,
-    keys: ApiKeys.status(),
-  })
+// Catalog of models + providers + which providers are usable right now.
+router.get('/catalog', async (req, res, next) => {
+  try {
+    const { models, running, ollama, defaultModel } = await buildCatalog()
+    res.json({
+      models,
+      running,
+      ollama,
+      providers: listProviders(),
+      defaultModel,
+      keys: providerAvailability(),
+    })
+  } catch (err) {
+    next(err)
+  }
 })
 
 /* ---- generic key/value settings ---- */
@@ -20,11 +28,12 @@ router.get('/', (req, res) => res.json(Settings.all()))
 
 router.put('/:key', (req, res) => {
   const value = req.body?.value
+  if (req.params.key === 'ollamaUrl') clearShowCache()
   res.json({ key: req.params.key, value: Settings.set(req.params.key, value) })
 })
 
 /* ---- API keys (write-only; never returned) ---- */
-router.get('/keys', (req, res) => res.json(ApiKeys.status()))
+router.get('/keys', (req, res) => res.json(providerAvailability()))
 
 router.put('/keys/:provider', (req, res) => {
   const key = req.body?.key?.trim()

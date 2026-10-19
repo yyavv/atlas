@@ -1,11 +1,17 @@
 import { Router } from "express";
-import { Chats, Messages, Usage } from "../database/repositories.js";
-import { createProvider } from "../providers/index.js";
-import { getModel, estimateCost, defaultModel } from "../providers/models.js";
+import { Chats, Messages, Usage, Settings } from "../database/repositories.js";
+import { createProvider, providerLabel } from "../providers/index.js";
+import {
+  resolveModel,
+  estimateCost,
+  defaultStaticModel,
+} from "../providers/models.js";
+import { chatOnce } from "../providers/ollamaClient.js";
 
 const router = Router();
 
 function sse(res, event, data) {
+  if (res.writableEnded) return;
   res.write(`event: ${event}\n`);
   res.write(`data: ${JSON.stringify(data)}\n\n`);
 }
@@ -15,6 +21,116 @@ function deriveTitle(text) {
   if (!clean) return "New chat";
   return clean.length > 48 ? clean.slice(0, 48).trimEnd() + "…" : clean;
 }
+
+/* ------------------------- request sanitising ------------------------- */
+
+// Sampling options forwarded to the model. Anything else is dropped.
+const NUMERIC_OPTIONS = [
+  "temperature",
+  "top_p",
+  "top_k",
+  "min_p",
+  "num_ctx",
+  "num_predict",
+  "repeat_penalty",
+  "repeat_last_n",
+  "presence_penalty",
+  "frequency_penalty",
+  "seed",
+];
+
+function sanitizeOptions(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const key of NUMERIC_OPTIONS) {
+    const v = raw[key];
+    if (v === "" || v === null || v === undefined) continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) out[key] = n;
+  }
+  if (Array.isArray(raw.stop)) {
+    const stop = raw.stop.map(String).filter(Boolean);
+    if (stop.length) out.stop = stop;
+  }
+  return out;
+}
+
+// Only send `think` to models that support it — Ollama rejects it otherwise.
+function resolveThink(model, think) {
+  if (!model.capabilities?.includes("thinking")) return undefined;
+  if (model.thinkLevels) {
+    return model.thinkLevels.includes(think) ? think : "medium";
+  }
+  return think === undefined ? undefined : Boolean(think);
+}
+
+function sanitizeAttachments(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((a) => {
+      if (a?.type === "image" && typeof a.data === "string") {
+        return {
+          type: "image",
+          name: String(a.name || "image"),
+          mime: String(a.mime || "image/png"),
+          data: a.data.replace(/^data:[^;]+;base64,/, ""),
+        };
+      }
+      if (a?.type === "text" && typeof a.content === "string") {
+        return {
+          type: "text",
+          name: String(a.name || "file.txt"),
+          content: a.content,
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+/* ---------------------------- titles ---------------------------- */
+
+function cleanTitle(raw = "") {
+  let t = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!t) return null;
+  t = t
+    .replace(/^(title|başlık)\s*:\s*/i, "")
+    .replace(/[*_`#]/g, "")
+    .replace(/^["'“”«»]+|["'“”«».]+$/g, "")
+    .trim();
+  if (!t) return null;
+  return t.length > 60 ? t.slice(0, 60).trimEnd() + "…" : t;
+}
+
+// Ask the local model itself for a short title. Reuses the chat's num_ctx so
+// Ollama doesn't reload the model with a different context size.
+async function generateTitle({ model, think, options, keepAlive, userText, answer }) {
+  if (model.provider !== "ollama") return null;
+  const prompt =
+    "Write a concise title (2-6 words) for the conversation below. " +
+    "Use the same language the user wrote in. Reply with the title only — " +
+    "no quotes, no punctuation at the end.\n\n" +
+    `User: ${userText.slice(0, 1200)}\n\nAssistant: ${answer.slice(0, 800)}`;
+  const raw = await chatOnce({
+    model: model.id,
+    think: think === undefined ? undefined : model.thinkLevels ? "low" : false,
+    messages: [{ role: "user", content: prompt }],
+    options: {
+      temperature: 0.3,
+      num_predict: model.thinkLevels ? 256 : 32,
+      ...(options.num_ctx ? { num_ctx: options.num_ctx } : {}),
+    },
+    keepAlive,
+    timeoutMs: 45000,
+  });
+  return cleanTitle(raw);
+}
+
+/* ---------------------------- errors ---------------------------- */
 
 function tryParseEmbeddedJson(message = "") {
   const start = message.indexOf("{");
@@ -26,7 +142,7 @@ function tryParseEmbeddedJson(message = "") {
   }
 }
 
-function classifyProviderError(err, provider, debug = null) {
+function classifyProviderError(err, provider, model, debug = null) {
   const status =
     Number(err?.status || err?.statusCode || err?.response?.status || 0) ||
     null;
@@ -38,6 +154,7 @@ function classifyProviderError(err, provider, debug = null) {
     err?.message ||
     "Unknown provider error";
   const requestId = embedded?.request_id || err?.request_id || null;
+  const label = providerLabel(provider);
 
   // Defaults
   let code = "UPSTREAM_ERROR";
@@ -46,7 +163,36 @@ function classifyProviderError(err, provider, debug = null) {
     "Sağlayıcıdan beklenmeyen bir hata alındı. Lütfen tekrar deneyin.";
   const lowered = String(providerMessage || "").toLowerCase();
 
-  if (status === 400) {
+  if (err?.code === "OLLAMA_OFFLINE") {
+    code = "OLLAMA_OFFLINE";
+    retryable = true;
+    message =
+      "Ollama'ya bağlanılamadı. Ollama'nın çalıştığından emin olun (`ollama serve`) ve adresi Ayarlar > Ollama bölümünden kontrol edin.";
+  } else if (err?.code === "NO_API_KEY") {
+    code = "NO_API_KEY";
+    message = `${label} için API anahtarı yok. Ayarlar > API Anahtarları bölümünden ekleyin.`;
+  } else if (/does not support thinking/.test(lowered)) {
+    code = "THINKING_UNSUPPORTED";
+    message =
+      "Bu model düşünme (thinking) modunu desteklemiyor. Ampul butonunu kapatıp tekrar deneyin.";
+  } else if (/does not support (images|vision)|image input/.test(lowered)) {
+    code = "VISION_UNSUPPORTED";
+    message = "Bu model görsel girdiyi desteklemiyor. Görsel destekli bir model seçin.";
+  } else if (
+    /out of memory|insufficient memory|requires more system memory|cudamalloc|failed to allocate/.test(
+      lowered,
+    )
+  ) {
+    code = "OUT_OF_MEMORY";
+    message =
+      "Model için yeterli bellek yok. Daha küçük bir model/kuantizasyon seçin ya da bağlam uzunluğunu (num_ctx) düşürün.";
+  } else if (
+    provider === "ollama" &&
+    (status === 404 || /not found|try pulling/.test(lowered))
+  ) {
+    code = "MODEL_NOT_FOUND";
+    message = `"${model}" modeli Ollama'da bulunamadı. Ayarlar > Ollama bölümünden indirin ya da \`ollama pull ${model}\` çalıştırın.`;
+  } else if (status === 400) {
     code = "BAD_REQUEST";
     message =
       "İstek formatı sağlayıcı tarafından reddedildi (Bad Request). Model, mesaj veya sistem prompt içeriğini kontrol edin.";
@@ -81,12 +227,10 @@ function classifyProviderError(err, provider, debug = null) {
     }
   } else if (status === 401 || providerType === "authentication_error") {
     code = "INVALID_API_KEY";
-    message =
-      "API anahtarı geçersiz görünüyor. Ayarlar > API Keys bölümünden Anthropic anahtarını yeniden girin.";
+    message = `API anahtarı geçersiz görünüyor. Ayarlar > API Anahtarları bölümünden ${label} anahtarını yeniden girin.`;
   } else if (status === 402 || /quota|credit|billing/i.test(providerMessage)) {
     code = "QUOTA_EXCEEDED";
-    message =
-      "Kota veya kredi limiti dolmuş görünüyor. Anthropic hesabınızın quota/billing durumunu kontrol edin.";
+    message = `Kota veya kredi limiti dolmuş görünüyor. ${label} hesabınızın quota/billing durumunu kontrol edin.`;
   } else if (status === 403) {
     code = "FORBIDDEN";
     message =
@@ -107,7 +251,9 @@ function classifyProviderError(err, provider, debug = null) {
     code = "PROVIDER_UNAVAILABLE";
     retryable = true;
     message =
-      "Sağlayıcı tarafında geçici bir sorun var. Biraz sonra tekrar deneyin.";
+      provider === "ollama"
+        ? "Ollama bir hata döndürdü. Model yüklenirken sorun olmuş olabilir; tekrar deneyin."
+        : "Sağlayıcı tarafında geçici bir sorun var. Biraz sonra tekrar deneyin.";
   } else if (err?.name === "AbortError") {
     code = "ABORTED";
     message = "İstek iptal edildi.";
@@ -119,7 +265,7 @@ function classifyProviderError(err, provider, debug = null) {
     code = "NETWORK_ERROR";
     retryable = true;
     message =
-      "Ağ bağlantısında bir sorun oluştu. İnternet bağlantınızı kontrol edip tekrar deneyin.";
+      "Ağ bağlantısında bir sorun oluştu. Bağlantınızı kontrol edip tekrar deneyin.";
   }
 
   return {
@@ -141,18 +287,28 @@ function classifyProviderError(err, provider, debug = null) {
  * body: {
  *   chatId: string,
  *   content?: string,          // new user message text
- *   model?: string,
+ *   attachments?: Array,       // [{ type: 'image', name, mime, data } | { type: 'text', name, content }]
+ *   model?: string,            // catalog key, e.g. "ollama/gemma3:12b"
  *   system?: string,
+ *   think?: boolean | 'low' | 'medium' | 'high',
+ *   options?: object,          // temperature, top_p, top_k, num_ctx, num_predict, …
+ *   keepAlive?: string,        // Ollama keep_alive, e.g. "5m", "-1"
  *   mode?: 'send' | 'regenerate' | 'edit',
  *   editMessageId?: string,    // when mode === 'edit'
  * }
+ *
+ * Events: meta, thinking, delta, usage, done, title, error.
  */
 router.post("/stream", async (req, res) => {
   const {
     chatId,
     content,
-    model: modelId,
+    attachments: rawAttachments,
+    model: modelKey,
     system,
+    think: rawThink,
+    options: rawOptions,
+    keepAlive,
     mode = "send",
     editMessageId,
   } = req.body || {};
@@ -160,13 +316,22 @@ router.post("/stream", async (req, res) => {
   const chat = Chats.get(chatId);
   if (!chat) return res.status(404).json({ error: "Chat not found" });
 
-  const model = getModel(modelId) || defaultModel();
+  const model = (modelKey && (await resolveModel(modelKey))) || defaultStaticModel();
+  const think = resolveThink(model, rawThink);
+  const options = sanitizeOptions(rawOptions);
+  const attachments = sanitizeAttachments(rawAttachments);
+  const keepAliveValue =
+    model.provider === "ollama" && typeof keepAlive === "string" && keepAlive.trim()
+      ? keepAlive.trim()
+      : undefined;
 
   // Resolve / mutate history depending on the requested mode.
   let userMessage = null;
   try {
     if (mode === "edit" && editMessageId) {
       const target = Messages.get(editMessageId);
+      // Keep the original attachments when an edit doesn't send new ones.
+      const keptAttachments = rawAttachments ? attachments : target?.attachments;
       if (target) {
         Messages.removeFrom(chatId, target.created_at);
       }
@@ -174,6 +339,7 @@ router.post("/stream", async (req, res) => {
         chatId,
         role: "user",
         content: content ?? "",
+        attachments: keptAttachments,
       });
     } else if (mode === "regenerate") {
       // Drop trailing assistant message(s) so we re-answer the last user turn.
@@ -187,6 +353,7 @@ router.post("/stream", async (req, res) => {
         chatId,
         role: "user",
         content: content ?? "",
+        attachments,
       });
     }
   } catch (err) {
@@ -218,7 +385,9 @@ router.post("/stream", async (req, res) => {
     userMessageId: userMessage?.id || null,
     assistantMessageId: assistant.id,
     model: model.id,
+    modelKey: model.key,
     provider: model.provider,
+    think: think ?? null,
   });
 
   // Abort only when the client actually disconnects.
@@ -236,38 +405,51 @@ router.post("/stream", async (req, res) => {
   const requestDebug = {
     model: model.id,
     provider: model.provider,
+    think: think ?? null,
+    options,
     hasSystem:
       typeof system === "string" ? system.trim().length > 0 : Boolean(system),
-    systemType: typeof system,
     messageCount: history.length,
-    roles: history.map((m) => m.role),
-    nonStringContentCount: history.filter((m) => typeof m.content !== "string")
-      .length,
     emptyContentCount: history.filter(
       (m) => typeof m.content === "string" && !m.content.trim(),
     ).length,
   };
   let acc = "";
+  let thinkingAcc = "";
 
   try {
     const provider = createProvider(model.provider);
-    const { inputTokens, outputTokens } = await provider.streamChat({
+    const result = await provider.streamChat({
       model: model.id,
-      system: system || undefined,
-      messages: history.map((m) => ({ role: m.role, content: m.content })),
+      system: typeof system === "string" && system.trim() ? system : undefined,
+      messages: history.map((m) => ({
+        role: m.role,
+        content: m.content,
+        attachments: m.attachments,
+      })),
+      think,
+      options,
+      keepAlive: keepAliveValue,
       signal: controller.signal,
+      onThinking: (delta) => {
+        thinkingAcc += delta;
+        sse(res, "thinking", { text: delta });
+      },
       onDelta: (delta) => {
         acc += delta;
         sse(res, "delta", { text: delta });
       },
     });
 
-    const cost = estimateCost(model.id, inputTokens, outputTokens);
+    const { inputTokens, outputTokens, stats } = result;
+    const cost = estimateCost(model, inputTokens, outputTokens);
     Messages.update(assistant.id, {
       content: acc,
+      thinking: thinkingAcc || null,
       inputTokens,
       outputTokens,
       cost,
+      stats,
     });
     Usage.record({
       provider: model.provider,
@@ -277,46 +459,65 @@ router.post("/stream", async (req, res) => {
       cost,
     });
 
-    // Auto-title on the first exchange.
-    let newTitle;
-    if ((chat.title === "New chat" || !chat.title) && userMessage) {
-      newTitle = deriveTitle(userMessage.content);
-      Chats.update(chatId, { title: newTitle });
-      sse(res, "title", { title: newTitle });
-    }
-
     sse(res, "usage", { inputTokens, outputTokens, cost });
     sse(res, "done", {
       messageId: assistant.id,
       content: acc,
+      thinking: thinkingAcc,
       inputTokens,
       outputTokens,
       cost,
+      stats,
     });
+
+    // Auto-title on the first exchange: instant fallback, then (for local
+    // models) a nicer one written by the model itself.
+    if ((chat.title === "New chat" || !chat.title) && userMessage) {
+      const quick = deriveTitle(userMessage.content || attachments[0]?.name || "");
+      Chats.update(chatId, { title: quick });
+      sse(res, "title", { title: quick });
+
+      if (Settings.get("autoTitle", true) && acc.trim()) {
+        try {
+          const better = await generateTitle({
+            model,
+            think,
+            options,
+            keepAlive: keepAliveValue,
+            userText: userMessage.content || "",
+            answer: acc,
+          });
+          if (better) {
+            Chats.update(chatId, { title: better });
+            sse(res, "title", { title: better });
+          }
+        } catch {
+          /* keep the quick title */
+        }
+      }
+    }
   } catch (err) {
     const aborted = controller.signal.aborted;
     const clientError = classifyProviderError(
       err,
       model.provider,
+      model.id,
       requestDebug,
     );
     // Persist whatever we streamed so partial answers aren't lost.
     Messages.update(assistant.id, {
       content: acc,
+      thinking: thinkingAcc || null,
       error: aborted ? "aborted" : clientError.message,
     });
+    // Still give a stopped/failed first exchange a recognisable title.
+    if ((chat.title === "New chat" || !chat.title) && userMessage?.content) {
+      const quick = deriveTitle(userMessage.content);
+      Chats.update(chatId, { title: quick });
+      sse(res, "title", { title: quick });
+    }
     if (!aborted) {
-      sse(res, "error", {
-        message: clientError.message,
-        code: clientError.code,
-        status: clientError.status,
-        provider: clientError.provider,
-        providerType: clientError.providerType,
-        retryable: clientError.retryable,
-        rawMessage: clientError.rawMessage,
-        requestId: clientError.requestId,
-        debug: clientError.debug,
-      });
+      sse(res, "error", clientError);
     }
   } finally {
     res.end();

@@ -4,29 +4,30 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx,ts,tsx}'],
   theme: {
     extend: {
+      // Every color is a CSS variable (see src/index.css) so themes and the
+      // accent color can be switched at runtime.
       colors: {
-        // Neutral surface ramp — Linear/Notion-inspired greys.
         surface: {
-          0: '#0a0a0b', // app background
-          1: '#0f0f11', // panels / sidebar
-          2: '#151518', // raised cards, input
-          3: '#1c1c20', // hover / active
+          0: 'rgb(var(--surface-0) / <alpha-value>)', // app background
+          1: 'rgb(var(--surface-1) / <alpha-value>)', // panels / sidebar
+          2: 'rgb(var(--surface-2) / <alpha-value>)', // raised cards, input
+          3: 'rgb(var(--surface-3) / <alpha-value>)', // hover / active
         },
         border: {
-          DEFAULT: 'rgba(255,255,255,0.07)',
-          strong: 'rgba(255,255,255,0.12)',
+          DEFAULT: 'var(--border)',
+          strong: 'var(--border-strong)',
         },
         content: {
-          // text ramp
-          primary: '#ededee',
-          secondary: '#a1a1a6',
-          tertiary: '#6e6e76',
+          primary: 'rgb(var(--content-primary) / <alpha-value>)',
+          secondary: 'rgb(var(--content-secondary) / <alpha-value>)',
+          tertiary: 'rgb(var(--content-tertiary) / <alpha-value>)',
         },
         accent: {
-          DEFAULT: '#e07a5f', // warm Claude-ish terracotta
-          hover: '#e8917a',
-          subtle: 'rgba(224,122,95,0.12)',
+          DEFAULT: 'rgb(var(--accent) / <alpha-value>)',
+          hover: 'rgb(var(--accent-hover) / <alpha-value>)',
+          subtle: 'rgb(var(--accent) / 0.12)',
         },
+        code: 'var(--code-bg)',
       },
       fontFamily: {
         sans: [
@@ -39,6 +40,7 @@ export default {
           'Arial',
           'sans-serif',
         ],
+        serif: ['ui-serif', 'Georgia', 'Cambria', 'Times New Roman', 'serif'],
         mono: [
           'JetBrains Mono',
           'SF Mono',
@@ -48,13 +50,14 @@ export default {
           'monospace',
         ],
       },
+      // rem-based so Settings → Appearance → interface size can scale the UI
+      // by changing the root font size (16px = these exact pixel sizes).
       fontSize: {
-        // Tighter, consistent type scale
-        xs: ['12px', { lineHeight: '16px' }],
-        sm: ['13px', { lineHeight: '20px' }],
-        base: ['14px', { lineHeight: '22px' }],
-        md: ['15px', { lineHeight: '24px' }],
-        lg: ['17px', { lineHeight: '26px' }],
+        xs: ['0.75rem', { lineHeight: '1rem' }], // 12px
+        sm: ['0.8125rem', { lineHeight: '1.25rem' }], // 13px
+        base: ['0.875rem', { lineHeight: '1.375rem' }], // 14px
+        md: ['0.9375rem', { lineHeight: '1.5rem' }], // 15px
+        lg: ['1.0625rem', { lineHeight: '1.625rem' }], // 17px
       },
       borderRadius: {
         lg: '10px',
@@ -62,7 +65,7 @@ export default {
         '2xl': '18px',
       },
       maxWidth: {
-        chat: '46rem',
+        chat: 'var(--chat-width)',
       },
       keyframes: {
         'fade-in': {
@@ -77,11 +80,16 @@ export default {
           '0%, 100%': { opacity: '1' },
           '50%': { opacity: '0' },
         },
+        shimmer: {
+          '0%': { backgroundPosition: '200% 0' },
+          '100%': { backgroundPosition: '-200% 0' },
+        },
       },
       animation: {
         'fade-in': 'fade-in 0.18s ease-out',
         'fade-in-fast': 'fade-in-fast 0.12s ease-out',
         blink: 'blink 1s step-end infinite',
+        shimmer: 'shimmer 2.2s linear infinite',
       },
     },
   },

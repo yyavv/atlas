@@ -3,8 +3,117 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
+  /* Theme tokens. Channels are space-separated RGB so Tailwind's opacity
+     modifiers (bg-surface-2/40 …) keep working. */
+  :root,
+  :root[data-theme='dark'] {
     color-scheme: dark;
+    --surface-0: 10 10 11;
+    --surface-1: 15 15 17;
+    --surface-2: 21 21 24;
+    --surface-3: 28 28 32;
+    --border: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.12);
+    --content-primary: 237 237 238;
+    --content-secondary: 161 161 166;
+    --content-tertiary: 110 110 118;
+    --code-bg: #0b0b0d;
+    --scrollbar: rgba(255, 255, 255, 0.12);
+    --scrollbar-hover: rgba(255, 255, 255, 0.2);
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --surface-0: 255 255 255;
+    --surface-1: 248 248 249;
+    --surface-2: 242 242 244;
+    --surface-3: 232 232 236;
+    --border: rgba(0, 0, 0, 0.08);
+    --border-strong: rgba(0, 0, 0, 0.15);
+    --content-primary: 24 24 27;
+    --content-secondary: 82 82 91;
+    --content-tertiary: 122 122 132;
+    --code-bg: #f7f7f9;
+    --scrollbar: rgba(0, 0, 0, 0.15);
+    --scrollbar-hover: rgba(0, 0, 0, 0.25);
+  }
+
+  /* Accent palettes (set via data-accent on <html>). */
+  :root,
+  :root[data-accent='terracotta'] {
+    --accent: 224 122 95;
+    --accent-hover: 232 145 122;
+  }
+  :root[data-accent='blue'] {
+    --accent: 59 130 246;
+    --accent-hover: 96 150 250;
+  }
+  :root[data-accent='green'] {
+    --accent: 16 163 127;
+    --accent-hover: 30 185 145;
+  }
+  :root[data-accent='violet'] {
+    --accent: 139 92 246;
+    --accent-hover: 160 122 250;
+  }
+  :root[data-accent='rose'] {
+    --accent: 230 70 110;
+    --accent-hover: 240 100 135;
+  }
+
+  /* Conversation column width (Settings → Appearance). */
+  :root,
+  :root[data-width='normal'] {
+    --chat-width: 46rem;
+  }
+  :root[data-width='wide'] {
+    --chat-width: 60rem;
+  }
+  :root[data-width='full'] {
+    --chat-width: 100%;
+  }
+
+  /* Interface size: everything is rem-based, so the root font size scales the UI. */
+  :root,
+  :root[data-ui-scale='md'] {
+    font-size: 16px;
+  }
+  :root[data-ui-scale='sm'] {
+    font-size: 14.5px;
+  }
+  :root[data-ui-scale='lg'] {
+    font-size: 17.5px;
+  }
+  :root[data-ui-scale='xl'] {
+    font-size: 19px;
+  }
+
+  /* Message text: size, typeface and line spacing (Settings → Appearance). */
+  :root {
+    --chat-font-size: 0.9375rem;
+    --chat-line-height: 1.65;
+    --chat-font: theme('fontFamily.sans');
+  }
+  :root[data-chat-size='sm'] {
+    --chat-font-size: 0.875rem;
+  }
+  :root[data-chat-size='lg'] {
+    --chat-font-size: 1.0625rem;
+  }
+  :root[data-chat-size='xl'] {
+    --chat-font-size: 1.1875rem;
+  }
+  :root[data-chat-font='serif'] {
+    --chat-font: theme('fontFamily.serif');
+  }
+  :root[data-chat-font='mono'] {
+    --chat-font: theme('fontFamily.mono');
+  }
+  :root[data-line-height='compact'] {
+    --chat-line-height: 1.5;
+  }
+  :root[data-line-height='relaxed'] {
+    --chat-line-height: 1.85;
   }
 
   html,
@@ -24,24 +133,28 @@
   /* Thin, unobtrusive scrollbars in the developer-tool spirit. */
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+    scrollbar-color: var(--scrollbar) transparent;
   }
   *::-webkit-scrollbar {
     width: 9px;
     height: 9px;
   }
   *::-webkit-scrollbar-thumb {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: var(--scrollbar);
     border-radius: 8px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
   *::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(255, 255, 255, 0.2);
+    background-color: var(--scrollbar-hover);
   }
 
   ::selection {
-    background: rgba(224, 122, 95, 0.3);
+    background: rgb(var(--accent) / 0.3);
+  }
+
+  input[type='range'] {
+    accent-color: rgb(var(--accent));
   }
 }
 
@@ -58,13 +171,50 @@
   }
   .icon-btn {
     @apply inline-flex items-center justify-center rounded-md text-content-tertiary
-           hover:text-content-primary hover:bg-surface-3 transition-colors duration-150;
+           hover:text-content-primary hover:bg-surface-3 transition-colors duration-150
+           disabled:opacity-40 disabled:pointer-events-none;
   }
+  .input {
+    @apply w-full rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-content-primary
+           placeholder:text-content-tertiary focus:border-border-strong focus:outline-none;
+  }
+  .popover {
+    @apply rounded-xl border border-border bg-surface-2 shadow-2xl shadow-black/15 dark:shadow-black/50;
+  }
+  .kbd {
+    @apply inline-flex min-w-[1.5rem] items-center justify-center rounded border border-border-strong
+           bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-content-secondary;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-none;
+  }
+  /* Animated text for "Thinking…" while the model reasons. */
+  .shimmer-text {
+    background: linear-gradient(
+      90deg,
+      rgb(var(--content-tertiary)) 0%,
+      rgb(var(--content-primary)) 50%,
+      rgb(var(--content-tertiary)) 100%
+    );
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    @apply animate-shimmer;
+  }
+}
+
+/* --- Message text --- */
+.chat-text,
+.prose-chat {
+  font-family: var(--chat-font);
+  font-size: var(--chat-font-size);
+  line-height: var(--chat-line-height);
 }
 
 /* --- Markdown prose --- */
 .prose-chat {
-  @apply text-content-primary text-md leading-relaxed;
+  @apply text-content-primary;
 }
 .prose-chat > * + * {
   margin-top: 0.85em;
@@ -78,13 +228,13 @@
   line-height: 1.3;
 }
 .prose-chat h1 {
-  @apply text-lg;
+  font-size: 1.15em;
 }
 .prose-chat h2 {
-  font-size: 16px;
+  font-size: 1.07em;
 }
 .prose-chat h3 {
-  @apply text-md;
+  font-size: 1em;
 }
 .prose-chat p {
   @apply text-content-primary;
@@ -115,7 +265,8 @@
   @apply border-border my-6;
 }
 .prose-chat table {
-  @apply w-full text-sm border-collapse;
+  @apply w-full border-collapse;
+  font-size: 0.9em;
 }
 .prose-chat th,
 .prose-chat td {
@@ -130,6 +281,28 @@
 }
 .prose-chat pre {
   margin: 0;
+}
+.prose-chat .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25em 0;
+}
+
+/* Reasoning text: same structure, quieter. */
+.prose-thinking {
+  @apply text-content-secondary;
+  font-size: calc(var(--chat-font-size) * 0.9);
+}
+.prose-thinking p,
+.prose-thinking h1,
+.prose-thinking h2,
+.prose-thinking h3 {
+  @apply text-content-secondary;
+}
+.prose-thinking h1,
+.prose-thinking h2,
+.prose-thinking h3 {
+  font-size: 1em;
 }
 
 /* highlight.js — a muted dark palette tuned to the surface ramp */
@@ -183,4 +356,48 @@
 }
 .hljs-strong {
   font-weight: 700;
+}
+
+:root[data-theme='light'] .hljs {
+  color: #27272a;
+}
+:root[data-theme='light'] .hljs-comment,
+:root[data-theme='light'] .hljs-quote {
+  color: #8a8a93;
+}
+:root[data-theme='light'] .hljs-keyword,
+:root[data-theme='light'] .hljs-selector-tag,
+:root[data-theme='light'] .hljs-built_in,
+:root[data-theme='light'] .hljs-name,
+:root[data-theme='light'] .hljs-tag {
+  color: #8b2fc9;
+}
+:root[data-theme='light'] .hljs-string,
+:root[data-theme='light'] .hljs-title,
+:root[data-theme='light'] .hljs-section,
+:root[data-theme='light'] .hljs-attribute,
+:root[data-theme='light'] .hljs-literal,
+:root[data-theme='light'] .hljs-template-tag,
+:root[data-theme='light'] .hljs-template-variable,
+:root[data-theme='light'] .hljs-type,
+:root[data-theme='light'] .hljs-addition {
+  color: #1a7f37;
+}
+:root[data-theme='light'] .hljs-number,
+:root[data-theme='light'] .hljs-symbol,
+:root[data-theme='light'] .hljs-bullet,
+:root[data-theme='light'] .hljs-link,
+:root[data-theme='light'] .hljs-meta,
+:root[data-theme='light'] .hljs-selector-id,
+:root[data-theme='light'] .hljs-selector-class {
+  color: #c4384b;
+}
+:root[data-theme='light'] .hljs-function .hljs-title,
+:root[data-theme='light'] .hljs-title.function_ {
+  color: #1f5fbf;
+}
+:root[data-theme='light'] .hljs-attr,
+:root[data-theme='light'] .hljs-variable,
+:root[data-theme='light'] .hljs-params {
+  color: #a35a00;
 }

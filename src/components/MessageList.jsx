@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowDown } from 'lucide-react'
 import { useStore } from '../store/useStore.js'
 import Message from './Message.jsx'
 
@@ -9,6 +10,7 @@ export default function MessageList() {
   const bottomRef = useRef(null)
   const containerRef = useRef(null)
   const stickToBottom = useRef(true)
+  const [showJump, setShowJump] = useState(false)
 
   // Track whether the user has scrolled up; only auto-scroll if pinned to bottom.
   const onScroll = () => {
@@ -16,6 +18,7 @@ export default function MessageList() {
     if (!el) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     stickToBottom.current = distance < 120
+    setShowJump(distance > 400)
   }
 
   useEffect(() => {
@@ -30,18 +33,30 @@ export default function MessageList() {
     bottomRef.current?.scrollIntoView()
   }, [activeChatId])
 
+  const jump = () => {
+    stickToBottom.current = true
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }
+
   return (
-    <div ref={containerRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-chat px-4 py-6">
-        {messages.map((m, i) => (
-          <Message
-            key={m.id}
-            message={m}
-            isLast={i === messages.length - 1}
-          />
-        ))}
-        <div ref={bottomRef} className="h-2" />
+    <div className="relative min-h-0 flex-1">
+      <div ref={containerRef} onScroll={onScroll} className="h-full overflow-y-auto">
+        <div className="mx-auto w-full max-w-chat px-4 py-6">
+          {messages.map((m, i) => (
+            <Message key={m.id} message={m} isLast={i === messages.length - 1} />
+          ))}
+          <div ref={bottomRef} className="h-2" />
+        </div>
       </div>
+      {showJump && (
+        <button
+          onClick={jump}
+          className="popover absolute bottom-3 left-1/2 grid h-8 w-8 -translate-x-1/2 place-items-center text-content-secondary transition-colors hover:text-content-primary animate-fade-in-fast"
+          title="En alta git"
+        >
+          <ArrowDown size={16} />
+        </button>
+      )}
     </div>
   )
 }

@@ -1,5 +1,19 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { BaseProvider } from './base.js'
+import { textWithFiles, imagesOf } from './content.js'
+
+function toAnthropicContent(message) {
+  const text = textWithFiles(message)
+  const images = imagesOf(message)
+  if (images.length === 0) return text
+  return [
+    ...images.map((img) => ({
+      type: 'image',
+      source: { type: 'base64', media_type: img.mime || 'image/png', data: img.data },
+    })),
+    ...(text ? [{ type: 'text', text }] : []),
+  ]
+}
 
 export class AnthropicProvider extends BaseProvider {
   static id = 'anthropic'
@@ -10,30 +24,28 @@ export class AnthropicProvider extends BaseProvider {
     this.client = new Anthropic({ apiKey })
   }
 
-  async streamChat({
-    model,
-    messages,
-    system,
-    maxTokens = 4096,
-    temperature = 1,
-    signal,
-    onDelta,
-    onUsage,
-  }) {
+  async streamChat({ model, messages, system, options = {}, signal, onDelta }) {
     // Anthropic expects system as a top-level param, not a message.
     const anthropicMessages = messages
       .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({ role: m.role, content: m.content }))
+      .map((m) => ({ role: m.role, content: toAnthropicContent(m) }))
 
     let inputTokens = 0
     let outputTokens = 0
     let text = ''
+    const startedAt = Date.now()
+    let firstTokenAt = null
 
     const stream = this.client.messages.stream(
       {
         model,
-        max_tokens: maxTokens,
-        temperature,
+        max_tokens: options.num_predict > 0 ? options.num_predict : 4096,
+        ...(options.temperature !== undefined
+          ? { temperature: Math.min(1, options.temperature) }
+          : {}),
+        ...(options.top_p !== undefined ? { top_p: options.top_p } : {}),
+        ...(options.top_k !== undefined ? { top_k: options.top_k } : {}),
+        ...(options.stop?.length ? { stop_sequences: options.stop } : {}),
         ...(system ? { system } : {}),
         messages: anthropicMessages,
       },
@@ -47,6 +59,7 @@ export class AnthropicProvider extends BaseProvider {
     stream.on('error', () => {})
 
     stream.on('text', (delta) => {
+      firstTokenAt ??= Date.now()
       text += delta
       onDelta?.(delta)
     })
@@ -67,7 +80,15 @@ export class AnthropicProvider extends BaseProvider {
       outputTokens = final.usage.output_tokens ?? outputTokens
     }
 
-    onUsage?.({ inputTokens, outputTokens })
-    return { text, inputTokens, outputTokens }
+    const endedAt = Date.now()
+    const genMs = firstTokenAt ? endedAt - firstTokenAt : 0
+    const stats = {
+      totalMs: endedAt - startedAt,
+      evalMs: genMs,
+      tokensPerSec: genMs ? +(outputTokens / (genMs / 1000)).toFixed(1) : null,
+      doneReason: final?.stop_reason || null,
+    }
+
+    return { text, thinking: '', inputTokens, outputTokens, stats }
   }
 }

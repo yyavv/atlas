@@ -4,7 +4,33 @@
 // /api requests would hit the app shell instead of the local server.
 
 const DEFAULT_SERVER_ORIGIN = "http://127.0.0.1:4000";
-const BASE = import.meta.env.DEV ? "/api" : `${DEFAULT_SERVER_ORIGIN}/api`;
+export const BASE = import.meta.env.DEV ? "/api" : `${DEFAULT_SERVER_ORIGIN}/api`;
+
+// Session token from /auth/unlock — kept in memory only, so reloading the
+// page or restarting the app asks for the password again.
+let authToken = null;
+let onAuthLost = null;
+
+export function setAuthToken(token) {
+  authToken = token || null;
+}
+
+/** Called when the server says the session is gone (locked / token invalid). */
+export function setAuthLostHandler(fn) {
+  onAuthLost = fn;
+}
+
+export function authHeaders() {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+}
+
+export function checkAuthLost(status, code) {
+  if ((status === 401 || status === 423) && (code === "LOCKED" || code === "AUTH_REQUIRED")) {
+    onAuthLost?.();
+    return true;
+  }
+  return false;
+}
 
 async function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,19 +62,25 @@ async function request(path, options = {}) {
 
   try {
     const res = await fetch(BASE + path, {
-      headers: { "Content-Type": "application/json" },
       ...fetchOptions,
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       signal: controller?.signal ?? fetchOptions.signal,
     });
     if (!res.ok) {
       let message = res.statusText;
+      let code = null;
       try {
         const body = await res.json();
         message = body.error || message;
+        code = body.code || null;
       } catch {
         /* ignore */
       }
-      throw new Error(message);
+      checkAuthLost(res.status, code);
+      const err = new Error(message);
+      err.status = res.status;
+      err.code = code;
+      throw err;
     }
     if (res.status === 204) return null;
     return res.json();
@@ -59,6 +91,17 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request("/health"),
+
+  // password lock / encryption
+  authStatus: () => request("/auth/status"),
+  unlock: (password) =>
+    request("/auth/unlock", { method: "POST", body: JSON.stringify({ password }) }),
+  lock: () => request("/auth/lock", { method: "POST" }),
+  setPassword: (current, next) =>
+    request("/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ current, next }),
+    }),
 
   // catalog / settings
   getCatalog: () => request("/settings/catalog"),
@@ -96,4 +139,58 @@ export const api = {
       body: JSON.stringify({ content }),
     }),
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
+
+  // ollama
+  ollamaStatus: () => request("/ollama/status"),
+  ollamaModels: () => request("/ollama/models"),
+  ollamaRunning: () => request("/ollama/ps"),
+  ollamaShow: (name) => request(`/ollama/show?name=${encodeURIComponent(name)}`),
+  ollamaUnload: (name) =>
+    request("/ollama/unload", { method: "POST", body: JSON.stringify({ name }) }),
+  ollamaDelete: (name) =>
+    request("/ollama/models", { method: "DELETE", body: JSON.stringify({ name }) }),
+  ollamaPull,
 };
+
+/**
+ * Download a model, reporting Ollama's progress lines as they arrive.
+ * Resolves when the pull finishes; rejects on error. Abort via `signal`.
+ */
+async function ollamaPull(name, { onProgress, signal } = {}) {
+  const res = await fetch(`${BASE}/ollama/pull`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ name }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    let message = res.statusText;
+    try {
+      message = (await res.json()).error || message;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(message);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let last = null;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, idx).trim();
+      buffer = buffer.slice(idx + 1);
+      if (!line) continue;
+      const data = JSON.parse(line);
+      if (data.error) throw new Error(data.error);
+      last = data;
+      onProgress?.(data);
+    }
+  }
+  if (last?.status !== "success") throw new Error("İndirme tamamlanmadı.");
+  return last;
+}

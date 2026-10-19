@@ -3,6 +3,8 @@
 // Uses fetch + ReadableStream to parse Server-Sent Events. Returns an
 // abort() function so the UI can stop generation mid-flight.
 
+import { authHeaders, checkAuthLost } from "./api.js";
+
 const DEFAULT_SERVER_ORIGIN = "http://127.0.0.1:4000";
 const STREAM_URL = import.meta.env.DEV
   ? "/api/chat/stream"
@@ -15,7 +17,7 @@ export function streamChat(payload, handlers = {}) {
   const run = async () => {
     const res = await fetch(STREAM_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -30,6 +32,7 @@ export function streamChat(payload, handlers = {}) {
         /* ignore */
       }
       state.finished = true;
+      if (checkAuthLost(res.status, payload?.code)) return;
       handlers.onError?.(
         buildStreamError({
           message,
@@ -111,6 +114,9 @@ function dispatch(frame, handlers, state) {
     case "meta":
       handlers.onMeta?.(parsed);
       break;
+    case "thinking":
+      handlers.onThinking?.(parsed.text);
+      break;
     case "delta":
       handlers.onDelta?.(parsed.text);
       break;
@@ -175,6 +181,9 @@ function friendlyMessageForCode(code, status) {
   }
   if (code === "PROVIDER_UNAVAILABLE") {
     return "Sağlayıcı tarafında geçici bir sorun var. Lütfen biraz sonra tekrar deneyin.";
+  }
+  if (code === "OLLAMA_OFFLINE") {
+    return "Ollama'ya bağlanılamadı. `ollama serve` ile başlatıp tekrar deneyin.";
   }
   if (code === "CONNECTION_CLOSED") {
     return "Bağlantı beklenmedik şekilde kapandı. Lütfen tekrar deneyin.";

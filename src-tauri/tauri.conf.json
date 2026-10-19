@@ -19,7 +19,6 @@
         "minWidth": 720,
         "minHeight": 480,
         "decorations": true,
-        "theme": "Dark",
         "center": true
       }
     ],
@@ -30,7 +29,6 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["bin/atlas-server"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

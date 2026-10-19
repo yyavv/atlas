@@ -6,11 +6,16 @@ import {
   PanelLeftClose,
   MoreHorizontal,
   Pin,
+  PinOff,
   Pencil,
   Trash2,
+  X,
+  Lock,
 } from 'lucide-react'
 import { useStore } from '../store/useStore.js'
 import { groupChatsByDate } from '../utils/format.js'
+import { MOD } from '../hooks/useShortcuts.js'
+import Logo from './Logo.jsx'
 
 export default function Sidebar() {
   const chats = useStore((s) => s.chats)
@@ -21,20 +26,21 @@ export default function Sidebar() {
   const selectChat = useStore((s) => s.selectChat)
   const openSettings = useStore((s) => s.openSettings)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
+  const passwordSet = useStore((s) => s.auth.passwordSet)
+  const lock = useStore((s) => s.lock)
+  const streaming = useStore((s) => s.streaming)
 
   const groups = groupChatsByDate(chats)
 
   return (
-    <aside className="flex h-full w-64 flex-col border-r border-border bg-surface-1">
+    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-border bg-surface-1">
       {/* Header */}
-      <div className="flex items-center justify-between px-3 pt-3 pb-2">
+      <div className="flex items-center justify-between px-3 pb-2 pt-3">
         <div className="flex items-center gap-2 px-1">
-          <div className="grid h-6 w-6 place-items-center rounded-md bg-accent text-[13px] font-semibold text-white">
-            A
-          </div>
+          <Logo size={24} />
           <span className="text-sm font-semibold tracking-tight">Atlas</span>
         </div>
-        <button className="icon-btn h-7 w-7" onClick={toggleSidebar} title="Collapse sidebar">
+        <button className="icon-btn h-7 w-7" onClick={toggleSidebar} title={`Kenar çubuğunu kapat (${MOD}+B)`}>
           <PanelLeftClose size={16} />
         </button>
       </div>
@@ -43,23 +49,33 @@ export default function Sidebar() {
       <div className="px-3 pb-2">
         <button
           onClick={newChat}
-          className="btn w-full justify-start gap-2 border border-border bg-surface-2 px-3 py-2 text-content-primary hover:bg-surface-3"
+          className="btn group w-full justify-start gap-2 border border-border bg-surface-2 px-3 py-2 text-content-primary hover:bg-surface-3"
         >
           <Plus size={16} className="text-content-secondary" />
-          New chat
+          Yeni sohbet
+          <span className="ml-auto text-[0.6875rem] text-content-tertiary opacity-0 transition-opacity group-hover:opacity-100">
+            {MOD}⇧O
+          </span>
         </button>
       </div>
 
       {/* Search */}
       <div className="px-3 pb-2">
         <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-2.5 focus-within:border-border-strong">
-          <Search size={15} className="text-content-tertiary" />
+          <Search size={15} className="shrink-0 text-content-tertiary" />
           <input
+            id="chat-search"
             value={searchQuery}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search chats"
+            onKeyDown={(e) => e.key === 'Escape' && setSearch('')}
+            placeholder={`Ara (${MOD}+K)`}
             className="w-full bg-transparent py-2 text-sm text-content-primary placeholder:text-content-tertiary focus:outline-none"
           />
+          {searchQuery && (
+            <button className="icon-btn h-5 w-5 shrink-0" onClick={() => setSearch('')} title="Temizle">
+              <X size={13} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -67,12 +83,12 @@ export default function Sidebar() {
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {groups.length === 0 && (
           <p className="px-3 py-6 text-center text-xs text-content-tertiary">
-            {searchQuery ? 'No matching chats' : 'No chats yet'}
+            {searchQuery ? 'Eşleşen sohbet yok' : 'Henüz sohbet yok'}
           </p>
         )}
         {groups.map(([label, list]) => (
           <div key={label} className="mb-1">
-            <div className="px-3 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-content-tertiary">
+            <div className="px-3 pb-1 pt-3 text-[0.6875rem] font-medium uppercase tracking-wide text-content-tertiary">
               {label}
             </div>
             {list.map((chat) => (
@@ -88,22 +104,68 @@ export default function Sidebar() {
       </nav>
 
       {/* Footer */}
-      <div className="border-t border-border p-2">
-        <button
-          onClick={openSettings}
-          className="btn-ghost w-full justify-start gap-2 px-3 py-2"
-        >
-          <Settings size={16} />
-          Settings
-        </button>
+      <div className="space-y-0.5 border-t border-border p-2">
+        <OllamaStatus />
+        <div className="flex gap-0.5">
+          <button onClick={() => openSettings()} className="btn-ghost flex-1 justify-start gap-2 px-3 py-2">
+            <Settings size={16} />
+            Ayarlar
+            <span className="ml-auto text-[0.6875rem] text-content-tertiary">{MOD},</span>
+          </button>
+          {passwordSet && (
+            <button
+              onClick={lock}
+              disabled={streaming}
+              className="btn-ghost px-2.5 py-2"
+              title={`Kilitle (${MOD}+L)`}
+            >
+              <Lock size={16} />
+            </button>
+          )}
+        </div>
       </div>
     </aside>
+  )
+}
+
+function OllamaStatus() {
+  const ollama = useStore((s) => s.catalog.ollama)
+  const running = useStore((s) => s.catalog.running)
+  const openSettings = useStore((s) => s.openSettings)
+  const refreshCatalog = useStore((s) => s.refreshCatalog)
+
+  return (
+    <button
+      onClick={() => (ollama?.online ? openSettings('ollama') : refreshCatalog())}
+      title={ollama?.online ? ollama.url : `${ollama?.url || ''} — yeniden denemek için tıklayın`}
+      className="btn-ghost w-full justify-start gap-2.5 px-3 py-2"
+    >
+      <span className="relative flex h-2 w-2 shrink-0">
+        {ollama?.online && running?.length > 0 && (
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-50" />
+        )}
+        <span
+          className={`relative inline-flex h-2 w-2 rounded-full ${
+            ollama?.online ? 'bg-emerald-500' : 'bg-red-500'
+          }`}
+        />
+      </span>
+      <span className="truncate text-left">
+        {ollama?.online ? `Ollama ${ollama.version || ''}` : 'Ollama çevrimdışı'}
+      </span>
+      {ollama?.online && running?.length > 0 && (
+        <span className="ml-auto truncate text-[0.6875rem] text-content-tertiary">
+          {running.length} yüklü
+        </span>
+      )}
+    </button>
   )
 }
 
 function ChatRow({ chat, active, onSelect }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [title, setTitle] = useState(chat.title)
   const renameChat = useStore((s) => s.renameChat)
   const deleteChat = useStore((s) => s.deleteChat)
@@ -116,6 +178,11 @@ function ChatRow({ chat, active, onSelect }) {
     setRenaming(false)
   }
 
+  const closeMenu = () => {
+    setMenuOpen(false)
+    setConfirmDelete(false)
+  }
+
   if (renaming) {
     return (
       <div className="px-1">
@@ -124,6 +191,7 @@ function ChatRow({ chat, active, onSelect }) {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={commitRename}
+          onFocus={(e) => e.target.select()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') commitRename()
             if (e.key === 'Escape') {
@@ -145,9 +213,15 @@ function ChatRow({ chat, active, onSelect }) {
           : 'text-content-secondary hover:bg-surface-2 hover:text-content-primary'
       }`}
     >
-      <button onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        {chat.pinned ? <Pin size={12} className="shrink-0 text-accent" /> : null}
-        <span className="truncate">{chat.title || 'New chat'}</span>
+      <button
+        onClick={onSelect}
+        onDoubleClick={() => {
+          setTitle(chat.title)
+          setRenaming(true)
+        }}
+        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+      >
+        <span className="truncate">{chat.title === 'New chat' || !chat.title ? 'Yeni sohbet' : chat.title}</span>
       </button>
 
       <button
@@ -155,40 +229,41 @@ function ChatRow({ chat, active, onSelect }) {
           e.stopPropagation()
           setMenuOpen((v) => !v)
         }}
-        className={`icon-btn h-6 w-6 shrink-0 ${
-          menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-        }`}
+        className={`icon-btn h-6 w-6 shrink-0 ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+        title="Seçenekler"
       >
         <MoreHorizontal size={15} />
       </button>
 
       {menuOpen && (
         <>
-          <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-          <div className="absolute right-1 top-9 z-20 w-36 overflow-hidden rounded-lg border border-border bg-surface-2 py-1 shadow-xl shadow-black/40 animate-fade-in-fast">
+          <div className="fixed inset-0 z-10" onClick={closeMenu} />
+          <div className="popover absolute right-1 top-9 z-20 w-44 overflow-hidden py-1 animate-fade-in-fast">
             <MenuItem
-              icon={<Pin size={14} />}
-              label={chat.pinned ? 'Unpin' : 'Pin'}
+              icon={chat.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+              label={chat.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle'}
               onClick={() => {
                 togglePin(chat.id)
-                setMenuOpen(false)
+                closeMenu()
               }}
             />
             <MenuItem
               icon={<Pencil size={14} />}
-              label="Rename"
+              label="Yeniden adlandır"
               onClick={() => {
+                setTitle(chat.title)
                 setRenaming(true)
-                setMenuOpen(false)
+                closeMenu()
               }}
             />
             <MenuItem
               icon={<Trash2 size={14} />}
-              label="Delete"
+              label={confirmDelete ? 'Emin misin? Sil' : 'Sil'}
               danger
               onClick={() => {
+                if (!confirmDelete) return setConfirmDelete(true)
                 deleteChat(chat.id)
-                setMenuOpen(false)
+                closeMenu()
               }}
             />
           </div>
@@ -203,7 +278,9 @@ function MenuItem({ icon, label, onClick, danger }) {
     <button
       onClick={onClick}
       className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-sm transition-colors hover:bg-surface-3 ${
-        danger ? 'text-red-400 hover:text-red-300' : 'text-content-secondary hover:text-content-primary'
+        danger
+          ? 'text-red-600 hover:text-red-500 dark:text-red-400 dark:hover:text-red-300'
+          : 'text-content-secondary hover:text-content-primary'
       }`}
     >
       {icon}

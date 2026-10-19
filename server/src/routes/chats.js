@@ -11,8 +11,8 @@ router.get('/', (req, res) => {
 
 // Create a chat.
 router.post('/', (req, res) => {
-  const { title, model, provider } = req.body || {}
-  res.status(201).json(Chats.create({ title, model, provider }))
+  const { title, model, provider, system_prompt } = req.body || {}
+  res.status(201).json(Chats.create({ title, model, provider, systemPrompt: system_prompt }))
 })
 
 // Get one chat with its messages.

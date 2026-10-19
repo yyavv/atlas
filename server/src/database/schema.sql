@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS chats (
   model       TEXT,
   provider    TEXT,
   pinned      INTEGER NOT NULL DEFAULT 0,
+  system_prompt TEXT,
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
@@ -19,6 +20,9 @@ CREATE TABLE IF NOT EXISTS messages (
   chat_id       TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   role          TEXT NOT NULL CHECK (role IN ('system','user','assistant')),
   content       TEXT NOT NULL DEFAULT '',
+  thinking      TEXT,
+  attachments   TEXT,  -- JSON: [{ type: 'image'|'text', name, mime, data|content }]
+  stats         TEXT,  -- JSON: generation timings (tokens/s, durations, …)
   provider      TEXT,
   model         TEXT,
   input_tokens  INTEGER NOT NULL DEFAULT 0,

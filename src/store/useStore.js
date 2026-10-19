@@ -1,8 +1,58 @@
 import { create } from "zustand";
-import { api, waitForLocalServer } from "../services/api.js";
+import {
+  api,
+  waitForLocalServer,
+  setAuthToken,
+  setAuthLostHandler,
+} from "../services/api.js";
 import { streamChat } from "../services/stream.js";
+import { readFiles } from "../utils/files.js";
+import {
+  findModel,
+  keyOf,
+  supports,
+  effectiveThink,
+  renderSystemPrompt,
+} from "../utils/models.js";
 
 const STREAM_ID = "__streaming__";
+
+// App-wide preferences, each persisted as its own key in the settings table.
+export const DEFAULT_SETTINGS = {
+  systemPrompt: "",
+  theme: "dark", // dark | light | system
+  accent: "terracotta",
+  chatWidth: "normal", // normal | wide | full
+  uiScale: "md", // sm | md | lg | xl — whole interface
+  chatFontSize: "md", // sm | md | lg | xl — message text
+  chatFont: "sans", // sans | serif | mono
+  lineHeight: "normal", // compact | normal | relaxed
+  autoTitle: true,
+  sendOnEnter: true,
+  showStats: true,
+  expandThinking: false,
+  keepAlive: "", // Ollama keep_alive default ("" = Ollama's own default)
+  ollamaUrl: "",
+  autoLockMinutes: 0, // 0 = never (only when a password is set)
+};
+
+// Appearance is mirrored to localStorage so the lock screen (shown before the
+// encrypted settings can be read) already uses the user's theme and sizes.
+const APPEARANCE_KEYS = [
+  "theme",
+  "accent",
+  "chatWidth",
+  "uiScale",
+  "chatFontSize",
+  "chatFont",
+  "lineHeight",
+];
+
+function cacheAppearance(settings) {
+  const out = {};
+  for (const k of APPEARANCE_KEYS) out[k] = settings[k];
+  writeLocal("atlas.appearance", out);
+}
 
 // Replace the in-flight assistant placeholder via a mutator function.
 function patchStreaming(set, mutate) {
@@ -11,42 +61,201 @@ function patchStreaming(set, mutate) {
   }));
 }
 
+function readLocal(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocal(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+// Map a pre-Ollama "claude-sonnet-4-6" selection to a catalog key.
+function normalizeKey(key) {
+  if (!key) return null;
+  return key.includes("/") ? key : `anthropic/${key}`;
+}
+
+let toastSeq = 0;
+
 export const useStore = create((set, get) => ({
   /* ----------------------------- state ----------------------------- */
   chats: [],
   activeChatId: null,
+  activeChat: null,
   messages: [],
-  catalog: { models: [], providers: [], keys: {}, defaultModel: "" },
+  catalog: {
+    models: [],
+    providers: [],
+    keys: {},
+    running: [],
+    ollama: { online: false, version: null, url: "" },
+    defaultModel: "",
+  },
+  catalogLoading: false,
   selectedModel: null,
-  systemPrompt: "",
+  savedModel: null, // the user's persisted choice
+  modelIsFallback: false, // selectedModel is a stand-in while savedModel is unavailable
+  settings: { ...DEFAULT_SETTINGS, ...readLocal("atlas.appearance", {}) },
+  auth: { passwordSet: false, locked: false, dbPath: "" },
+  modelPrefs: {}, // model key -> { think, options: {…}, keepAlive, system }
+  draftAttachments: [],
+  draftChatSystem: "", // system prompt for a chat that doesn't exist yet
   searchQuery: "",
   streaming: false,
   abortFn: null,
   settingsOpen: false,
-  sidebarCollapsed: false,
+  settingsTab: "general",
+  chatSettingsOpen: false,
+  sidebarCollapsed: readLocal("atlas.sidebarCollapsed", false),
+  toasts: [],
   ready: false,
   error: null,
 
   /* ----------------------------- init ------------------------------ */
   async init() {
+    setAuthLostHandler(() => get()._handleAuthLost());
     try {
       set({ ready: true });
       await waitForLocalServer({ retries: 20, delayMs: 250 });
-      const [catalog, settings, chats] = await Promise.all([
+      const status = await api.authStatus();
+      set({ auth: status });
+      if (status.locked) return;
+      await get()._loadData();
+    } catch (err) {
+      set({ error: `Yerel sunucuya ulaşılamıyor: ${err.message}`, ready: true });
+    }
+  },
+
+  // Load everything that lives in the (possibly encrypted) database.
+  async _loadData() {
+    try {
+      const [catalog, saved, chats] = await Promise.all([
         api.getCatalog(),
         api.getSettings(),
         api.listChats(),
       ]);
+      const settings = { ...DEFAULT_SETTINGS };
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        if (saved[key] !== undefined && saved[key] !== null) settings[key] = saved[key];
+      }
       set({
         catalog,
         chats,
-        selectedModel: settings.selectedModel || catalog.defaultModel,
-        systemPrompt: settings.systemPrompt || "",
+        settings,
+        modelPrefs: saved.modelPrefs || {},
+        selectedModel: normalizeKey(saved.selectedModel),
+        savedModel: normalizeKey(saved.selectedModel),
         ready: true,
       });
+      cacheAppearance(settings);
+      get()._ensureValidModel();
     } catch (err) {
-      set({ error: `Cannot reach local server: ${err.message}`, ready: true });
+      if (!get().auth.locked) {
+        set({ error: `Yerel sunucuya ulaşılamıyor: ${err.message}`, ready: true });
+      }
     }
+  },
+
+  /* ----------------------------- lock ------------------------------ */
+  async unlock(password) {
+    const { token } = await api.unlock(password);
+    setAuthToken(token);
+    set((s) => ({ auth: { ...s.auth, locked: false }, error: null }));
+    await get()._loadData();
+  },
+
+  async lock() {
+    if (!get().auth.passwordSet) return;
+    if (get().streaming) get().stop();
+    await api.lock().catch(() => {});
+    get()._handleAuthLost();
+  },
+
+  // Drop the session and everything decrypted from the database.
+  _handleAuthLost() {
+    setAuthToken(null);
+    set((s) => ({
+      auth: { ...s.auth, locked: true },
+      chats: [],
+      messages: [],
+      activeChatId: null,
+      activeChat: null,
+      draftAttachments: [],
+      draftChatSystem: "",
+      modelPrefs: {},
+      searchQuery: "",
+      streaming: false,
+      abortFn: null,
+      settingsOpen: false,
+      chatSettingsOpen: false,
+      error: null,
+    }));
+  },
+
+  /** Set (current empty), change, or remove (next empty) the password. */
+  async setPassword(current, next) {
+    const result = await api.setPassword(current, next);
+    setAuthToken(result.token);
+    set((s) => ({ auth: { ...s.auth, passwordSet: result.passwordSet, locked: false } }));
+  },
+
+  /* ---------------------------- catalog ---------------------------- */
+  async refreshCatalog() {
+    set({ catalogLoading: true });
+    try {
+      const catalog = await api.getCatalog();
+      set({ catalog });
+      get()._ensureValidModel();
+    } catch {
+      /* keep the previous catalog */
+    } finally {
+      set({ catalogLoading: false });
+    }
+  },
+
+  async refreshRunning() {
+    try {
+      const running = await api.ollamaRunning();
+      set((s) => ({ catalog: { ...s.catalog, running } }));
+    } catch {
+      /* offline */
+    }
+  },
+
+  // Fall back to the default model when the saved one is unavailable
+  // (deleted, Ollama offline, …), and switch back once it reappears.
+  _ensureValidModel() {
+    const { selectedModel, savedModel, modelIsFallback, catalog } = get();
+    const { models } = catalog;
+    if (models.length === 0) return;
+    const savedAvailable = Boolean(findModel(models, savedModel));
+    if (modelIsFallback && savedAvailable) {
+      set({ selectedModel: savedModel, modelIsFallback: false });
+    } else if (!findModel(models, selectedModel)) {
+      set(
+        savedAvailable
+          ? { selectedModel: savedModel, modelIsFallback: false }
+          : { selectedModel: catalog.defaultModel, modelIsFallback: true },
+      );
+    }
+  },
+
+  currentModel() {
+    const { catalog, selectedModel } = get();
+    return findModel(catalog.models, selectedModel);
+  },
+
+  prefsFor(key) {
+    return get().modelPrefs[key] || {};
   },
 
   /* ---------------------------- chats ------------------------------ */
@@ -62,7 +271,14 @@ export const useStore = create((set, get) => ({
 
   newChat() {
     if (get().streaming) get().stop();
-    set({ activeChatId: null, messages: [], error: null });
+    set({
+      activeChatId: null,
+      activeChat: null,
+      messages: [],
+      error: null,
+      draftChatSystem: "",
+    });
+    requestAnimationFrame(() => document.getElementById("composer-input")?.focus());
   },
 
   async selectChat(id) {
@@ -70,14 +286,23 @@ export const useStore = create((set, get) => ({
     if (get().streaming) get().stop();
     set({ activeChatId: id, messages: [], error: null });
     const chat = await api.getChat(id);
-    set({ messages: chat.messages, activeChatId: id });
+    if (get().activeChatId !== id) return; // user moved on meanwhile
+    const { messages, ...meta } = chat;
+    set({ messages, activeChat: meta });
+    // Continue with the model this chat last used, if it's still installed.
+    const key = keyOf(chat.provider, chat.model);
+    if (key && findModel(get().catalog.models, key)) {
+      set({ selectedModel: key, modelIsFallback: false });
+    }
   },
 
   async deleteChat(id) {
     await api.deleteChat(id);
     set((s) => ({
       chats: s.chats.filter((c) => c.id !== id),
-      ...(s.activeChatId === id ? { activeChatId: null, messages: [] } : {}),
+      ...(s.activeChatId === id
+        ? { activeChatId: null, activeChat: null, messages: [] }
+        : {}),
     }));
   },
 
@@ -85,6 +310,7 @@ export const useStore = create((set, get) => ({
     const updated = await api.updateChat(id, { title });
     set((s) => ({
       chats: s.chats.map((c) => (c.id === id ? { ...c, ...updated } : c)),
+      activeChat: s.activeChatId === id ? { ...s.activeChat, ...updated } : s.activeChat,
     }));
   },
 
@@ -94,28 +320,92 @@ export const useStore = create((set, get) => ({
     get().refreshChats();
   },
 
-  /* --------------------------- settings ---------------------------- */
-  async setModel(modelId) {
-    set({ selectedModel: modelId });
-    api.setSetting("selectedModel", modelId).catch(() => {});
+  async setChatSystemPrompt(text) {
     const { activeChatId } = get();
-    if (activeChatId)
-      api.updateChat(activeChatId, { model: modelId }).catch(() => {});
+    if (!activeChatId) {
+      set({ draftChatSystem: text });
+      return;
+    }
+    const updated = await api.updateChat(activeChatId, { system_prompt: text || null });
+    set({ activeChat: updated });
   },
 
-  async setSystemPrompt(text) {
-    set({ systemPrompt: text });
-    api.setSetting("systemPrompt", text).catch(() => {});
+  async deleteMessage(id) {
+    if (get().streaming) return;
+    set((s) => ({ messages: s.messages.filter((m) => m.id !== id) }));
+    if (!String(id).startsWith("tmp-")) await api.deleteMessage(id).catch(() => {});
   },
 
-  openSettings() {
-    set({ settingsOpen: true });
+  /* --------------------------- settings ---------------------------- */
+  async setModel(key) {
+    set({ selectedModel: key, savedModel: key, modelIsFallback: false });
+    api.setSetting("selectedModel", key).catch(() => {});
+  },
+
+  updateSetting(key, value) {
+    set((s) => ({ settings: { ...s.settings, [key]: value } }));
+    if (APPEARANCE_KEYS.includes(key)) cacheAppearance(get().settings);
+    const saved = api.setSetting(key, value).catch(() => {});
+    if (key === "ollamaUrl") saved.then(() => get().refreshCatalog());
+  },
+
+  setModelPrefs(key, patch) {
+    const current = get().modelPrefs[key] || {};
+    const next = { ...current, ...patch };
+    if (patch.options) next.options = { ...(current.options || {}), ...patch.options };
+    // Drop cleared values so "default" really means "let the model decide".
+    if (next.options) {
+      for (const [k, v] of Object.entries(next.options)) {
+        if (v === undefined || v === null || v === "") delete next.options[k];
+      }
+    }
+    const modelPrefs = { ...get().modelPrefs, [key]: next };
+    set({ modelPrefs });
+    api.setSetting("modelPrefs", modelPrefs).catch(() => {});
+  },
+
+  resetModelPrefs(key) {
+    const { [key]: removed, ...rest } = get().modelPrefs;
+    const keepThink = removed?.think !== undefined ? { [key]: { think: removed.think } } : {};
+    const modelPrefs = { ...rest, ...keepThink };
+    set({ modelPrefs });
+    api.setSetting("modelPrefs", modelPrefs).catch(() => {});
+  },
+
+  // The 💡 button: on/off, or cycles effort levels for models like gpt-oss.
+  toggleThink() {
+    const model = get().currentModel();
+    if (!supports(model, "thinking")) return;
+    const current = effectiveThink(model, get().prefsFor(model.key));
+    let next;
+    if (model.thinkLevels) {
+      const levels = model.thinkLevels;
+      next = levels[(levels.indexOf(current) + 1) % levels.length];
+    } else {
+      next = !current;
+    }
+    get().setModelPrefs(model.key, { think: next });
+  },
+
+  openSettings(tab) {
+    set({ settingsOpen: true, ...(tab ? { settingsTab: tab } : {}) });
+  },
+  setSettingsTab(tab) {
+    set({ settingsTab: tab });
   },
   closeSettings() {
     set({ settingsOpen: false });
   },
+  openChatSettings() {
+    set({ chatSettingsOpen: true });
+  },
+  closeChatSettings() {
+    set({ chatSettingsOpen: false });
+  },
   toggleSidebar() {
-    set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed }));
+    const sidebarCollapsed = !get().sidebarCollapsed;
+    writeLocal("atlas.sidebarCollapsed", sidebarCollapsed);
+    set({ sidebarCollapsed });
   },
 
   async saveKey(provider, key) {
@@ -127,11 +417,41 @@ export const useStore = create((set, get) => ({
 
   async removeKey(provider) {
     await api.deleteKey(provider);
-    set((s) => {
-      const keys = { ...s.catalog.keys };
-      delete keys[provider];
-      return { catalog: { ...s.catalog, keys } };
-    });
+    set((s) => ({
+      catalog: { ...s.catalog, keys: { ...s.catalog.keys, [provider]: false } },
+    }));
+  },
+
+  /* ---------------------------- toasts ----------------------------- */
+  toast(message, kind = "info") {
+    const id = ++toastSeq;
+    set((s) => ({ toasts: [...s.toasts, { id, message, kind }] }));
+    setTimeout(() => get().dismissToast(id), kind === "error" ? 6000 : 3500);
+  },
+  dismissToast(id) {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+  clearError() {
+    set({ error: null });
+  },
+
+  /* -------------------------- attachments -------------------------- */
+  async addFiles(fileList) {
+    const { attachments, errors } = await readFiles(fileList);
+    errors.forEach((e) => get().toast(e, "error"));
+    if (attachments.length === 0) return;
+    const model = get().currentModel();
+    if (attachments.some((a) => a.type === "image") && model && !supports(model, "vision")) {
+      get().toast(
+        `${model.label} görselleri desteklemiyor — görsel destekli bir model seçin.`,
+        "error",
+      );
+    }
+    set((s) => ({ draftAttachments: [...s.draftAttachments, ...attachments] }));
+  },
+
+  removeAttachment(index) {
+    set((s) => ({ draftAttachments: s.draftAttachments.filter((_, i) => i !== index) }));
   },
 
   /* -------------------------- generation --------------------------- */
@@ -142,14 +462,35 @@ export const useStore = create((set, get) => ({
       ...m,
       id: m.realId || m.id,
       streaming: false,
+      error: "aborted",
     }));
     set({ streaming: false, abortFn: null });
+    // The server titles a stopped first exchange; pick that up.
+    setTimeout(() => get().refreshChats().catch(() => {}), 400);
+  },
+
+  // Everything the server needs for a generation, derived from the selected
+  // model and its saved preferences.
+  _requestParams() {
+    const { selectedModel, settings, activeChat, draftChatSystem } = get();
+    const model = get().currentModel();
+    const key = model?.key || selectedModel || get().catalog.defaultModel;
+    const prefs = get().prefsFor(key);
+    const chatSystem = activeChat ? activeChat.system_prompt : draftChatSystem;
+    const system =
+      chatSystem?.trim() || prefs.system?.trim() || settings.systemPrompt?.trim() || "";
+    return {
+      model: key,
+      system: renderSystemPrompt(system, model) || undefined,
+      think: effectiveThink(model, prefs),
+      options: prefs.options || {},
+      keepAlive: prefs.keepAlive || settings.keepAlive || undefined,
+    };
   },
 
   // Kick off a stream. `payload` carries mode-specific fields.
   async _run(payload) {
-    const { selectedModel, systemPrompt } = get();
-    const model = selectedModel || get().catalog.defaultModel;
+    const params = get()._requestParams();
 
     // Append the assistant placeholder we'll stream into.
     set((s) => ({
@@ -161,28 +502,56 @@ export const useStore = create((set, get) => ({
           id: STREAM_ID,
           role: "assistant",
           content: "",
-          model,
-          provider: null,
+          thinking: "",
+          model: params.model.slice(params.model.indexOf("/") + 1),
+          provider: params.model.split("/")[0],
           input_tokens: 0,
           output_tokens: 0,
           cost: 0,
           streaming: true,
+          startedAt: Date.now(),
         },
       ],
     }));
 
     const abort = streamChat(
-      { ...payload, model, system: systemPrompt || undefined },
+      { ...payload, ...params },
       {
         onMeta: (meta) => {
           patchStreaming(set, (m) => ({
             ...m,
             realId: meta.assistantMessageId,
             provider: meta.provider,
+            model: meta.model,
+          }));
+          // Swap the optimistic user message id for the real one.
+          if (meta.userMessageId) {
+            set((s) => {
+              const msgs = [...s.messages];
+              for (let i = msgs.length - 1; i >= 0; i--) {
+                if (msgs[i].role === "user") {
+                  msgs[i] = { ...msgs[i], id: meta.userMessageId };
+                  break;
+                }
+              }
+              return { messages: msgs };
+            });
+          }
+        },
+        onThinking: (text) => {
+          patchStreaming(set, (m) => ({
+            ...m,
+            thinking: (m.thinking || "") + text,
+            thinkingStartedAt: m.thinkingStartedAt || Date.now(),
           }));
         },
         onDelta: (text) => {
-          patchStreaming(set, (m) => ({ ...m, content: m.content + text }));
+          patchStreaming(set, (m) => ({
+            ...m,
+            content: m.content + text,
+            thinkingEndedAt:
+              m.thinkingStartedAt && !m.thinkingEndedAt ? Date.now() : m.thinkingEndedAt,
+          }));
         },
         onUsage: ({ inputTokens, outputTokens, cost }) => {
           patchStreaming(set, (m) => ({
@@ -193,9 +562,11 @@ export const useStore = create((set, get) => ({
           }));
         },
         onTitle: (title) => {
-          const id = get().activeChatId;
+          const id = payload.chatId;
           set((s) => ({
             chats: s.chats.map((c) => (c.id === id ? { ...c, title } : c)),
+            activeChat:
+              s.activeChatId === id && s.activeChat ? { ...s.activeChat, title } : s.activeChat,
           }));
         },
         onDone: (done) => {
@@ -208,38 +579,39 @@ export const useStore = create((set, get) => ({
                     ...m,
                     id: done.messageId,
                     content: done.content,
+                    thinking: done.thinking || m.thinking,
                     input_tokens: done.inputTokens,
                     output_tokens: done.outputTokens,
                     cost: done.cost,
+                    stats: done.stats,
                     streaming: false,
                   }
                 : m,
             ),
           }));
           get().refreshChats();
+          get().refreshRunning();
         },
         onError: (err) => {
           const code = err.code ? ` [${err.code}]` : "";
-          const request = err.requestId ? ` (request: ${err.requestId})` : "";
           const raw =
             err.rawMessage && err.rawMessage !== err.userMessage
-              ? ` | Detay: ${String(err.rawMessage).slice(0, 260)}`
+              ? ` — ${String(err.rawMessage).slice(0, 260)}`
               : "";
-          const debug = err.debug
-            ? ` | Debug: model=${err.debug.model}, messages=${err.debug.messageCount}, nonString=${err.debug.nonStringContentCount}, empty=${err.debug.emptyContentCount}, systemType=${err.debug.systemType}`
-            : "";
-          const display = `${err.userMessage || err.message}${code}${request}${raw}${debug}`;
           patchStreaming(set, (m) => ({
             ...m,
             id: m.realId || m.id,
             streaming: false,
             error: err.userMessage || err.message,
+            errorDetail: `${code}${raw}`.trim() || null,
+            retryable: err.retryable,
           }));
-          set({ streaming: false, abortFn: null, error: display });
+          set({ streaming: false, abortFn: null });
+          if (err.code === "OLLAMA_OFFLINE") get().refreshCatalog();
         },
         // Final safety net: whatever happens, never leave the UI streaming.
         onClose: () => {
-          if (get().streaming) {
+          if (get().streaming && get().messages.some((m) => m.id === STREAM_ID)) {
             patchStreaming(set, (m) => ({
               ...m,
               id: m.realId || m.id,
@@ -255,30 +627,57 @@ export const useStore = create((set, get) => ({
   },
 
   async send(content) {
-    const text = content.trim();
-    if (!text || get().streaming) return;
+    const text = (content || "").trim();
+    const attachments = get().draftAttachments;
+    if ((!text && attachments.length === 0) || get().streaming) return false;
+
+    const model = get().currentModel();
+    if (!model) {
+      get().toast("Önce bir model seçin.", "error");
+      return false;
+    }
+    if (!get().catalog.keys[model.provider]) {
+      get().toast(`${model.provider} için API anahtarı gerekli — Ayarlar'dan ekleyin.`, "error");
+      return false;
+    }
+    if (attachments.some((a) => a.type === "image") && !supports(model, "vision")) {
+      get().toast(`${model.label} görselleri desteklemiyor.`, "error");
+      return false;
+    }
 
     let chatId = get().activeChatId;
     if (!chatId) {
-      const chat = await api.createChat({ model: get().selectedModel });
+      const chat = await api.createChat({
+        model: model.id,
+        provider: model.provider,
+        system_prompt: get().draftChatSystem || null,
+      });
       chatId = chat.id;
-      set((s) => ({ chats: [chat, ...s.chats], activeChatId: chatId }));
+      set((s) => ({
+        chats: [chat, ...s.chats],
+        activeChatId: chatId,
+        activeChat: chat,
+        draftChatSystem: "",
+      }));
     }
 
     // Optimistic user message.
     set((s) => ({
+      draftAttachments: [],
       messages: [
         ...s.messages,
         {
           id: `tmp-${Date.now()}`,
           role: "user",
           content: text,
+          attachments,
           created_at: Date.now(),
         },
       ],
     }));
 
-    get()._run({ chatId, content: text, mode: "send" });
+    get()._run({ chatId, content: text, attachments, mode: "send" });
+    return true;
   },
 
   async regenerate() {

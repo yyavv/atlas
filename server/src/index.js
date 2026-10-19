@@ -1,29 +1,39 @@
 import express from "express";
 import cors from "cors";
 import { PORT, HOST, DB_PATH } from "./config.js";
-import { getDb, closeDb } from "./database/db.js";
+import { getDb, closeDb, isEncrypted } from "./database/db.js";
+import { originGuard, authGuard, isAllowedOrigin } from "./security.js";
+import authRouter from "./routes/auth.js";
 import chatsRouter from "./routes/chats.js";
 import messagesRouter from "./routes/messages.js";
 import settingsRouter from "./routes/settings.js";
 import streamRouter from "./routes/stream.js";
+import ollamaRouter from "./routes/ollama.js";
 
-// Initialise the database (creates file + schema on first run).
-getDb();
+// Initialise the database (creates file + schema on first run). An encrypted
+// database stays closed until the user unlocks it from the app.
+if (!isEncrypted()) getDb();
 
 const app = express();
+app.use(originGuard);
 app.use(
   cors({
-    origin: "*",
+    origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
   }),
 );
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "80mb" }));
 
-app.get("/api/health", (req, res) => res.json({ ok: true, db: DB_PATH }));
+app.get("/api/health", (req, res) => res.json({ ok: true }));
+app.use("/api/auth", authRouter);
+
+// Everything below requires an unlocked database when a password is set.
+app.use("/api", authGuard);
 
 app.use("/api/chats", chatsRouter);
 app.use("/api/messages", messagesRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/chat", streamRouter);
+app.use("/api/ollama", ollamaRouter);
 
 // Fallback error handler.
 app.use((err, req, res, next) => {
@@ -61,4 +71,7 @@ function shutdown() {
   });
 }
 process.on("SIGINT", shutdown);
+// A request still running when the database gets locked can fail late; log it
+// instead of letting it take the whole server down.
+process.on("unhandledRejection", (err) => console.error("Unhandled rejection:", err));
 process.on("SIGTERM", shutdown);

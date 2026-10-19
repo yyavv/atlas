@@ -1,14 +1,15 @@
-# Atlas — Minimal Multi-Model AI Chat
+# Atlas — Local-first AI Chat
 
-A clean, local-first AI chat desktop app focused on multi-model support and a
-premium, developer-tool feel. Inspired by ChatGPT, Claude, Linear, and Notion.
+A clean, local-first AI chat desktop app built around **Ollama** for running
+models on your own machine, with optional cloud models (Anthropic Claude).
+Inspired by ChatGPT, Claude, Linear, and Notion.
 
 - **Frontend:** React + Vite + TailwindCSS
 - **Desktop shell:** Tauri 2
 - **Backend:** Node.js + Express
-- **Storage:** SQLite (`better-sqlite3`)
-- **Providers:** Anthropic Claude first, with a pluggable abstraction for
-  OpenAI, Gemini, DeepSeek, OpenRouter later.
+- **Storage:** SQLite, optionally SQLCipher-encrypted (`better-sqlite3-multiple-ciphers`)
+- **Providers:** Ollama (local, auto-discovered) + Anthropic Claude, behind a
+  pluggable provider abstraction.
 
 Everything runs locally. Chats, messages, settings, API keys, and usage stats
 are stored in a SQLite database under your OS app-data directory.
@@ -30,7 +31,17 @@ npm run tauri:dev      # starts the Express server + the Tauri window
 > **Requirements:** Node 18+ and (for the desktop build) the Rust toolchain +
 > the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS.
 
-### Add your API key
+### Local models (Ollama)
+
+Install [Ollama](https://ollama.com), make sure it is running (`ollama serve`
+or the desktop app), and pull a model — either in the terminal
+(`ollama pull gemma3:12b`) or from **Settings → Ollama** inside Atlas. Installed
+models show up in the model picker automatically.
+
+Atlas talks to `http://127.0.0.1:11434` by default. Change it under
+**Settings → Ollama** or with `OLLAMA_HOST` in `.env`.
+
+### Cloud models (optional)
 
 Open **Settings → API Keys** and paste an Anthropic key (`sk-ant-…`). It is
 stored locally in the SQLite database and never leaves your machine.
@@ -65,13 +76,17 @@ ai-chat-bot/
 │       │   └── repositories.js # typed data access (Chats/Messages/…)
 │       ├── providers/          # provider abstraction layer
 │       │   ├── base.js         # BaseProvider contract
+│       │   ├── ollama.js       # Ollama streaming chat (thinking, images, options)
+│       │   ├── ollamaClient.js # Ollama HTTP API (tags, show, ps, pull, delete…)
 │       │   ├── anthropic.js    # Claude implementation
-│       │   ├── models.js       # model catalog + pricing/cost estimation
+│       │   ├── content.js      # attachments → prompt, <think> tag parser
+│       │   ├── models.js       # catalog (static cloud + live Ollama), cost
 │       │   └── index.js        # registry + factory
 │       └── routes/
 │           ├── chats.js        # CRUD + search
 │           ├── messages.js     # edit/delete
 │           ├── settings.js     # settings, keys, usage, catalog
+│           ├── ollama.js       # model management (pull/delete/unload/show)
 │           └── stream.js       # SSE streaming chat endpoint
 ├── src/                    # React frontend
 │   ├── components/             # Sidebar, MessageList, Composer, Markdown, …
@@ -106,30 +121,69 @@ const REGISTRY = {
 
 Then add the model(s) to `server/src/providers/models.js` with pricing, and the
 new provider automatically shows up in the model selector and Settings.
+Providers that run locally set `static requiresKey = false`.
+
+Model keys are `"<provider>/<model id>"` (e.g. `ollama/gemma3:12b`). Ollama
+model names may contain `/` themselves, so only the first `/` is significant.
 
 ### Streaming
 
 The server streams via **Server-Sent Events** at `POST /api/chat/stream`,
-emitting `meta`, `delta`, `usage`, `title`, `done`, and `error` events. The
-frontend (`src/services/stream.js`) parses the stream with `fetch` +
-`ReadableStream` and can abort mid-generation. Token counts come from the
-Anthropic usage events; cost is estimated from `models.js` pricing.
+emitting `meta`, `thinking`, `delta`, `usage`, `done`, `title`, and `error`
+events. The frontend (`src/services/stream.js`) parses the stream with
+`fetch` + `ReadableStream` and can abort mid-generation (which also stops
+Ollama). Token counts and timings (tokens/s, load time) come from the
+provider; cost is estimated for cloud models only.
+
+### Thinking (💡)
+
+For models whose Ollama capabilities include `thinking`, the composer shows a
+💡 toggle that sends `think: true/false` (or `low`/`medium`/`high` for
+gpt-oss, which can't turn reasoning off). The choice is remembered **per
+model**, so e.g. Gemma can stay non-thinking while Qwen thinks. Reasoning
+streams into a collapsible block. Models that emit raw `<think>…</think>` in
+their output are handled too.
 
 ---
 
 ## Features
 
-- ✅ Streaming responses with a stop button
-- ✅ Markdown rendering + syntax-highlighted code blocks with copy buttons
-- ✅ Edit user messages (re-runs from that point) and regenerate responses
-- ✅ Multiple chats, search, rename, pin, delete — auto-titled on first reply
-- ✅ Per-message metadata: model, token usage, estimated cost
-- ✅ Local API key management + multi-provider architecture
-- ✅ Persistent SQLite history with automatic saving
-- ✅ Usage dashboard (totals + per-model breakdown) in Settings
-- ✅ Dark, minimal UI with a consistent spacing/type system
+- ✅ Ollama integration: live model list with capabilities (vision, thinking,
+  tools), loaded-model indicator, pull with progress, delete, unload from memory
+- ✅ 💡 Thinking toggle per model + collapsible reasoning with live timer
+- ✅ Per-model parameters: temperature, top_p, top_k, min_p, repeat penalty,
+  context length (`num_ctx`), max tokens, seed, keep-alive, model system prompt
+- ✅ System prompts at three levels: global → per model → per chat
+  (with `{{date}}`, `{{time}}`, `{{model}}` variables)
+- ✅ Image attachments for vision models; text/code files inlined into the
+  prompt — via picker, drag & drop or paste
+- ✅ Streaming responses with stop (Esc), edit & resend, regenerate, delete
+- ✅ Markdown, syntax-highlighted code (copy / wrap), LaTeX math (KaTeX)
+- ✅ Per-message stats: tokens/s, token counts, duration; context usage meter
+- ✅ Chats: search, rename, pin, delete, auto-titled by the local model
+- ✅ Export a chat as Markdown or JSON
+- ✅ Dark / light / system theme, accent colors, chat width, interface size,
+  message font size / typeface / line spacing
+- ✅ Optional password: encrypted database, lock screen, auto-lock
+- ✅ Keyboard shortcuts (see Settings → Shortcuts)
+- ✅ Usage stats per model; cloud cost estimation
 
 ---
+
+## Password & encryption
+
+**Settings → Security** can set a password. The whole SQLite database (chats,
+attachments, settings, API keys) is then encrypted at rest with SQLCipher
+(AES-256, SQLCipher 4 format — also opens in DB Browser for SQLite with the
+same password) via `better-sqlite3-multiple-ciphers`.
+
+- The server starts **locked**; nothing is decrypted until the app unlocks it.
+- The password is never stored. **If you forget it, the data can't be recovered.**
+- Unlocking issues an in-memory session token that every API call must send;
+  locking (⌘/Ctrl+L, the sidebar lock, or auto-lock after idle) closes the
+  database and drops all sessions.
+- The API only accepts requests from the app's own origins (Vite dev server,
+  Tauri webview), so other websites in your browser can't read local chats.
 
 ## Data location
 
@@ -154,5 +208,5 @@ step and is intentionally left as a documented extension point.
 
 ## Roadmap / nice-to-haves
 
-File upload · image upload · memory system · chat folders · tags ·
+PDF attachments · tool calling · memory system · chat folders · tags ·
 local embeddings / RAG.

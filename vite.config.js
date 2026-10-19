@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
   // Express server binds to as the dev proxy target — they never drift.
   const env = loadEnv(mode, process.cwd(), "");
 
-  const serverPort = env.PORT || "5050"; // Express API port
+  const serverPort = env.PORT || "4000"; // Express API port (same default as server/src/config.js)
   const serverHost = env.HOST || "127.0.0.1";
   const devPort = Number(env.VITE_PORT) || 5173; // Vite dev server port
 

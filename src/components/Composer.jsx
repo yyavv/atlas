@@ -8,6 +8,7 @@ import { formatTokens } from '../utils/format.js'
 import ModelSelector from './ModelSelector.jsx'
 import ModelParams from './ModelParams.jsx'
 import CollectionPicker from './CollectionPicker.jsx'
+import MemoryIndicator from './MemoryIndicator.jsx'
 import Attachments from './Attachments.jsx'
 
 const EMPTY = {}
@@ -114,7 +115,8 @@ export default function Composer() {
               <CollectionPicker />
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <MemoryIndicator model={model} />
               <ContextMeter model={model} prefs={prefs} />
               {streaming ? (
                 <button

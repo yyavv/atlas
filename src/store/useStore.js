@@ -232,6 +232,30 @@ export const useStore = create((set, get) => ({
     }
   },
 
+  /** Free RAM/VRAM by evicting models from Ollama right away. */
+  // Ollama defers the unload of a model that's still serving a request, so
+  // check what actually left memory before reporting.
+  async unloadModels(names) {
+    const short = (n) => n.split("/").pop();
+    const results = await Promise.allSettled(names.map((n) => api.ollamaUnload(n)));
+    const failed = results.filter((r) => r.status === "rejected");
+    await new Promise((r) => setTimeout(r, 700));
+    await get().refreshRunning();
+    const still = names.filter((n) => get().catalog.running.some((r) => r.name === n));
+
+    if (failed.length) get().toast(`Boşaltılamadı: ${failed[0].reason?.message}`, "error");
+    else if (still.length)
+      get().toast(
+        `${still.map(short).join(", ")} şu an kullanımda — mevcut istek bitince bellekten boşaltılacak.`,
+      );
+    else
+      get().toast(
+        names.length === 1
+          ? `${short(names[0])} bellekten boşaltıldı`
+          : `${names.length} model bellekten boşaltıldı`,
+      );
+  },
+
   async refreshRunning() {
     try {
       const running = await api.ollamaRunning();

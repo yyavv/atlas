@@ -75,6 +75,19 @@ function shutdown() {
   });
 }
 process.on("SIGINT", shutdown);
+
+// Started by the desktop app: quit if the app goes away without stopping us
+// (crash, force quit), so no orphan keeps the port and database open.
+const parentPid = Number(process.env.ATLAS_PARENT_PID);
+if (parentPid) {
+  setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch {
+      shutdown();
+    }
+  }, 2000).unref();
+}
 // A request still running when the database gets locked can fail late; log it
 // instead of letting it take the whole server down.
 process.on("unhandledRejection", (err) => console.error("Unhandled rejection:", err));

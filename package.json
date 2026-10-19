@@ -13,7 +13,9 @@
     "start": "concurrently -n server,web -c blue,green \"npm:server:dev\" \"npm:dev\"",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "build:server": "node scripts/build-server.mjs",
+    "app:build": "tauri build --bundles app"
   },
   "pkg": {
     "scripts": [

@@ -57,7 +57,8 @@ stored locally in the SQLite database and never leaves your machine.
 | `npm run dev` | Vite web frontend only (`:5173`) |
 | `npm run build` | Production build of the web frontend → `dist/` |
 | `npm run tauri:dev` | Express + the Tauri desktop window |
-| `npm run tauri:build` | Build the desktop installer |
+| `npm run app:build` | Build `Atlas.app` (self-contained, bundles Node + server) |
+| `npm run tauri:build` | Build all installers for this OS |
 | `npx tauri icon assets/logo.png` | Regenerate app icons from the logo |
 
 ---
@@ -203,14 +204,26 @@ Override with the `ATLAS_DATA_DIR` environment variable.
 
 ---
 
-## Production desktop builds — note
+## Building the desktop app
 
-In development the Express server runs as a separate process and the Tauri
-window talks to it over `http://127.0.0.1:8787`. For a fully self-contained
-production installer you'll want to ship the Node server as a **Tauri sidecar**
-(bundle it as a binary via `pkg`/`nexe` and declare it under
-`bundle.externalBin`, spawning it on app startup). This is the recommended next
-step and is intentionally left as a documented extension point.
+```bash
+npm run app:build        # → src-tauri/target/release/bundle/macos/Atlas.app
+npm run tauri:build      # all bundle formats for this OS (e.g. .app + .dmg)
+```
+
+The release build is self-contained: `scripts/build-server.mjs` (run
+automatically before `tauri build`) bundles the Express server into a single
+file, copies the native SQLCipher addon next to it, and ships the current
+Node.js runtime as a Tauri sidecar. On launch the app starts that server on
+`127.0.0.1:4000` and stops it on quit; the server also exits by itself if the
+app crashes. Data lives in the same app-data directory as in development.
+
+Install on macOS by copying `Atlas.app` into `/Applications`. The build is
+ad-hoc signed, which is fine on the machine that built it; to distribute it to
+other Macs you'd need a Developer ID certificate and notarization.
+
+Windows builds still use the older `bin/atlas-server` sidecar
+(`tauri.windows.conf.json`), which must be rebuilt for the current server.
 
 ## Roadmap / nice-to-haves
 

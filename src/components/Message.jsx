@@ -17,6 +17,7 @@ import { useAutoResize } from '../hooks/useAutoResize.js'
 import Markdown from './Markdown.jsx'
 import ThinkingBlock from './ThinkingBlock.jsx'
 import Attachments from './Attachments.jsx'
+import Sources from './Sources.jsx'
 import Logo from './Logo.jsx'
 import { formatCost, formatTokens, formatDuration } from '../utils/format.js'
 import { findModel, keyOf } from '../utils/models.js'
@@ -165,6 +166,8 @@ function AssistantMessage({ message, isLast }) {
             </span>
           </div>
         ) : null}
+
+        {message.sources?.length > 0 && (message.content || !isStreaming) && <Sources sources={message.sources} />}
 
         {isStreaming && message.content && (
           <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-blink bg-content-primary align-middle" />

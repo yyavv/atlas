@@ -157,6 +157,12 @@ their output are handled too.
   (with `{{date}}`, `{{time}}`, `{{model}}` variables)
 - ✅ Image attachments for vision models; text/code files inlined into the
   prompt — via picker, drag & drop or paste
+- ✅ Knowledge base (RAG): collections of PDFs / text files indexed locally
+  with an Ollama embedding model; link a chat to a collection and answers
+  cite the excerpts they used ([1], [2] + a sources list with pages)
+- ✅ PDF attachments (text extracted per page)
+- ✅ Conversation branching: edits and regenerations keep the old version,
+  switch with ‹ 1/2 ›
 - ✅ Streaming responses with stop (Esc), edit & resend, regenerate, delete
 - ✅ Markdown, syntax-highlighted code (copy / wrap), LaTeX math (KaTeX)
 - ✅ Per-message stats: tokens/s, token counts, duration; context usage meter
@@ -208,5 +214,5 @@ step and is intentionally left as a documented extension point.
 
 ## Roadmap / nice-to-haves
 
-PDF attachments · tool calling · memory system · chat folders · tags ·
-local embeddings / RAG.
+Tool calling · memory system · chat folders · tags ·
+model comparison · prompt library.

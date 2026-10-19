@@ -145,6 +145,27 @@ export const api = {
     }),
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
 
+  // knowledge base
+  listCollections: () => request("/collections"),
+  createCollection: (data) =>
+    request("/collections", { method: "POST", body: JSON.stringify(data) }),
+  updateCollection: (id, data) =>
+    request(`/collections/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteCollection: (id) => request(`/collections/${id}`, { method: "DELETE" }),
+  listDocuments: (collectionId) => request(`/collections/${collectionId}/documents`),
+  uploadDocument: (collectionId, doc) =>
+    request(`/collections/${collectionId}/documents`, {
+      method: "POST",
+      body: JSON.stringify(doc),
+    }),
+  deleteDocument: (collectionId, docId) =>
+    request(`/collections/${collectionId}/documents/${docId}`, { method: "DELETE" }),
+  searchCollection: (collectionId, query) =>
+    request(`/collections/${collectionId}/search`, {
+      method: "POST",
+      body: JSON.stringify({ query }),
+    }),
+
   // files
   extractFile: (name, mime, data) =>
     request("/files/extract", {

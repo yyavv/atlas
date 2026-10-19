@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
   Lock,
+  Library,
 } from 'lucide-react'
 import { useStore } from '../store/useStore.js'
 import { groupChatsByDate } from '../utils/format.js'
@@ -29,6 +30,7 @@ export default function Sidebar() {
   const passwordSet = useStore((s) => s.auth.passwordSet)
   const lock = useStore((s) => s.lock)
   const streaming = useStore((s) => s.streaming)
+  const openLibrary = useStore((s) => s.openLibrary)
 
   const groups = groupChatsByDate(chats)
 
@@ -105,6 +107,10 @@ export default function Sidebar() {
 
       {/* Footer */}
       <div className="space-y-0.5 border-t border-border p-2">
+        <button onClick={openLibrary} className="btn-ghost w-full justify-start gap-2 px-3 py-2">
+          <Library size={16} />
+          Bilgi Bankası
+        </button>
         <OllamaStatus />
         <div className="flex gap-0.5">
           <button onClick={() => openSettings()} className="btn-ghost flex-1 justify-start gap-2 px-3 py-2">

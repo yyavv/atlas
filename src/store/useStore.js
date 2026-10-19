@@ -111,6 +111,9 @@ export const useStore = create((set, get) => ({
   modelPrefs: {}, // model key -> { think, options: {…}, keepAlive, system }
   draftAttachments: [],
   draftChatSystem: "", // system prompt for a chat that doesn't exist yet
+  draftCollectionId: null, // knowledge-base collection for a chat that doesn't exist yet
+  collections: [],
+  libraryOpen: false,
   searchQuery: "",
   streaming: false,
   abortFn: null,
@@ -140,10 +143,11 @@ export const useStore = create((set, get) => ({
   // Load everything that lives in the (possibly encrypted) database.
   async _loadData() {
     try {
-      const [catalog, saved, chats] = await Promise.all([
+      const [catalog, saved, chats, collections] = await Promise.all([
         api.getCatalog(),
         api.getSettings(),
         api.listChats(),
+        api.listCollections().catch(() => []),
       ]);
       const settings = { ...DEFAULT_SETTINGS };
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -156,6 +160,7 @@ export const useStore = create((set, get) => ({
         modelPrefs: saved.modelPrefs || {},
         selectedModel: normalizeKey(saved.selectedModel),
         savedModel: normalizeKey(saved.selectedModel),
+        collections,
         ready: true,
       });
       cacheAppearance(settings);
@@ -193,6 +198,9 @@ export const useStore = create((set, get) => ({
       activeChat: null,
       draftAttachments: [],
       draftChatSystem: "",
+      draftCollectionId: null,
+      collections: [],
+      libraryOpen: false,
       modelPrefs: {},
       searchQuery: "",
       streaming: false,
@@ -279,6 +287,7 @@ export const useStore = create((set, get) => ({
       messages: [],
       error: null,
       draftChatSystem: "",
+      draftCollectionId: null,
     });
     requestAnimationFrame(() => document.getElementById("composer-input")?.focus());
   },
@@ -334,6 +343,34 @@ export const useStore = create((set, get) => ({
 
   // Removes the message and every reply branching off it; the server
   // answers with the branch to show next.
+  /* ------------------------ knowledge base ------------------------ */
+  async loadCollections() {
+    try {
+      set({ collections: await api.listCollections() });
+    } catch {
+      /* keep previous list */
+    }
+  },
+
+  openLibrary() {
+    set({ libraryOpen: true });
+  },
+  closeLibrary() {
+    set({ libraryOpen: false });
+    get().loadCollections();
+  },
+
+  /** Link the current (or not-yet-created) chat to a collection, or null to unlink. */
+  async setChatCollection(collectionId) {
+    const { activeChatId } = get();
+    if (!activeChatId) {
+      set({ draftCollectionId: collectionId });
+      return;
+    }
+    const updated = await api.updateChat(activeChatId, { collection_id: collectionId });
+    set({ activeChat: updated });
+  },
+
   async deleteMessage(id) {
     const { streaming, activeChatId } = get();
     if (streaming || String(id).startsWith("tmp-")) return;
@@ -574,6 +611,10 @@ export const useStore = create((set, get) => ({
             });
           }
         },
+        onSources: (sources) => {
+          patchStreaming(set, (m) => ({ ...m, sources }));
+        },
+        onNotice: (message) => get().toast(message, "error"),
         onThinking: (text) => {
           patchStreaming(set, (m) => ({
             ...m,
@@ -620,6 +661,7 @@ export const useStore = create((set, get) => ({
                     output_tokens: done.outputTokens,
                     cost: done.cost,
                     stats: done.stats,
+                    sources: m.sources,
                     streaming: false,
                   }
                 : m,
@@ -688,6 +730,7 @@ export const useStore = create((set, get) => ({
         model: model.id,
         provider: model.provider,
         system_prompt: get().draftChatSystem || null,
+        collection_id: get().draftCollectionId || null,
       });
       chatId = chat.id;
       set((s) => ({
@@ -695,6 +738,7 @@ export const useStore = create((set, get) => ({
         activeChatId: chatId,
         activeChat: chat,
         draftChatSystem: "",
+        draftCollectionId: null,
       }));
     }
 

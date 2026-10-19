@@ -9,12 +9,14 @@ import { useAppearance } from './hooks/useAppearance.js'
 import { useShortcuts } from './hooks/useShortcuts.js'
 import { useAutoLock } from './hooks/useAutoLock.js'
 import LockScreen from './components/LockScreen.jsx'
+import LibraryModal from './components/LibraryModal.jsx'
 
 export default function App() {
   const init = useStore((s) => s.init)
   const ready = useStore((s) => s.ready)
   const settingsOpen = useStore((s) => s.settingsOpen)
   const chatSettingsOpen = useStore((s) => s.chatSettingsOpen)
+  const libraryOpen = useStore((s) => s.libraryOpen)
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
   const refreshCatalog = useStore((s) => s.refreshCatalog)
   const locked = useStore((s) => s.auth.locked)
@@ -69,6 +71,7 @@ export default function App() {
       </main>
       {settingsOpen && <SettingsModal />}
       {chatSettingsOpen && <ChatSettingsModal />}
+      {libraryOpen && <LibraryModal />}
       <Toasts />
     </div>
   )

@@ -7,6 +7,7 @@ import { supports, effectiveThink, THINK_LEVEL_LABELS } from '../utils/models.js
 import { formatTokens } from '../utils/format.js'
 import ModelSelector from './ModelSelector.jsx'
 import ModelParams from './ModelParams.jsx'
+import CollectionPicker from './CollectionPicker.jsx'
 import Attachments from './Attachments.jsx'
 
 const EMPTY = {}
@@ -110,6 +111,7 @@ export default function Composer() {
               <ModelSelector />
               <ThinkToggle model={model} prefs={prefs} />
               <ModelParams model={model} prefs={prefs} />
+              <CollectionPicker />
             </div>
 
             <div className="flex shrink-0 items-center gap-2">

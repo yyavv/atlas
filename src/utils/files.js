@@ -122,4 +122,20 @@ export async function readFiles(fileList) {
   return { attachments, errors }
 }
 
+/**
+ * Read a file for the knowledge base: PDFs go up as base64 (the server
+ * extracts them), text files as plain text.
+ */
+export async function readForLibrary(file) {
+  if (isPdf(file)) {
+    if (file.size > MAX_PDF_BYTES) throw new Error(`${file.name}: PDF çok büyük (en fazla 40 MB).`)
+    return { name: file.name, mime: 'application/pdf', data: await readAs(file, 'readAsDataURL') }
+  }
+  if (isTextFile(file) || file.type === '') {
+    const { content } = await textAttachment(file)
+    return { name: file.name, content }
+  }
+  throw new Error(`${file.name}: desteklenmeyen dosya türü (PDF veya metin dosyası yükleyin).`)
+}
+
 export const imageSrc = (att) => `data:${att.mime || 'image/png'};base64,${att.data}`

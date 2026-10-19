@@ -7,6 +7,7 @@ import {
   defaultStaticModel,
 } from "../providers/models.js";
 import { chatOnce } from "../providers/ollamaClient.js";
+import { searchCollection, buildContext } from "../documents/search.js";
 
 const router = Router();
 
@@ -129,6 +130,17 @@ async function generateTitle({ model, think, options, keepAlive, userText, answe
     timeoutMs: 45000,
   });
   return cleanTitle(raw);
+}
+
+/* ------------------------- knowledge base ------------------------- */
+
+// What to search the documents for: the latest user message, plus the one
+// before it when the latest is a short follow-up ("peki ya 2. madde?").
+function retrievalQuery(history) {
+  const users = history.filter((m) => m.role === "user" && m.content?.trim());
+  const last = users[users.length - 1]?.content || "";
+  const prev = users[users.length - 2]?.content;
+  return last.length < 60 && prev ? `${prev}\n${last}` : last;
 }
 
 /* ---------------------------- errors ---------------------------- */
@@ -302,7 +314,7 @@ function classifyProviderError(err, provider, model, debug = null) {
  * Edits and regenerations never delete anything: they add a sibling in the
  * conversation tree and make the new branch active.
  *
- * Events: meta, thinking, delta, usage, done, title, error.
+ * Events: meta, sources, notice, thinking, delta, usage, done, title, error.
  */
 router.post("/stream", async (req, res) => {
   const {
@@ -429,11 +441,33 @@ router.post("/stream", async (req, res) => {
   let acc = "";
   let thinkingAcc = "";
 
+  // Chat linked to a knowledge-base collection → retrieve relevant excerpts
+  // and hand them to the model along with the system prompt.
+  let systemPrompt = typeof system === "string" && system.trim() ? system : undefined;
+  let sources = null;
+  if (chat.collection_id) {
+    try {
+      const found = await searchCollection(chat.collection_id, retrievalQuery(history));
+      sources = found.map((s) => ({ ...s, text: s.text.slice(0, 1200) }));
+      if (found.length) {
+        systemPrompt = [systemPrompt, buildContext(found)].filter(Boolean).join("\n\n");
+      }
+      sse(res, "sources", { sources });
+    } catch (err) {
+      const missing = err.status === 404 || /not found/i.test(err.message || "");
+      sse(res, "notice", {
+        message: missing
+          ? "Belge araması yapılamadı: koleksiyonun embedding modeli Ollama'da yüklü değil. Bilgi Bankası'ndan indirin."
+          : `Belge araması yapılamadı: ${err.message}`,
+      });
+    }
+  }
+
   try {
     const provider = createProvider(model.provider);
     const result = await provider.streamChat({
       model: model.id,
-      system: typeof system === "string" && system.trim() ? system : undefined,
+      system: systemPrompt,
       messages: history.map((m) => ({
         role: m.role,
         content: m.content,
@@ -462,6 +496,7 @@ router.post("/stream", async (req, res) => {
       outputTokens,
       cost,
       stats,
+      ...(sources ? { sources } : {}),
     });
     Usage.record({
       provider: model.provider,
@@ -521,6 +556,7 @@ router.post("/stream", async (req, res) => {
       content: acc,
       thinking: thinkingAcc || null,
       error: aborted ? "aborted" : clientError.message,
+      ...(sources ? { sources } : {}),
     });
     // Still give a stopped/failed first exchange a recognisable title.
     if ((chat.title === "New chat" || !chat.title) && userMessage?.content) {

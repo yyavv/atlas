@@ -175,6 +175,10 @@ export async function listModels({ timeoutMs = 3000 } = {}) {
   return entries.sort((a, b) => a.label.localeCompare(b.label))
 }
 
+/** True for models that can only embed (e.g. embeddinggemma), not chat. */
+export const isEmbeddingModel = (entry) =>
+  entry.capabilities.includes('embedding') && !entry.capabilities.includes('completion')
+
 export async function version({ timeoutMs = 2000 } = {}) {
   const data = await json('/api/version', { timeoutMs })
   return data.version

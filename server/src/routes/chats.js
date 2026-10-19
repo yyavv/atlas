@@ -11,8 +11,10 @@ router.get('/', (req, res) => {
 
 // Create a chat.
 router.post('/', (req, res) => {
-  const { title, model, provider, system_prompt } = req.body || {}
-  res.status(201).json(Chats.create({ title, model, provider, systemPrompt: system_prompt }))
+  const { title, model, provider, system_prompt, collection_id } = req.body || {}
+  res.status(201).json(
+    Chats.create({ title, model, provider, systemPrompt: system_prompt, collectionId: collection_id })
+  )
 })
 
 // Get one chat with the messages of its active branch.

@@ -10,6 +10,7 @@ import settingsRouter from "./routes/settings.js";
 import streamRouter from "./routes/stream.js";
 import ollamaRouter from "./routes/ollama.js";
 import filesRouter from "./routes/files.js";
+import collectionsRouter from "./routes/collections.js";
 
 // Initialise the database (creates file + schema on first run). An encrypted
 // database stays closed until the user unlocks it from the app.
@@ -36,6 +37,7 @@ app.use("/api/settings", settingsRouter);
 app.use("/api/chat", streamRouter);
 app.use("/api/ollama", ollamaRouter);
 app.use("/api/files", filesRouter);
+app.use("/api/collections", collectionsRouter);
 
 // Fallback error handler.
 app.use((err, req, res, next) => {

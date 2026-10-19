@@ -3,7 +3,7 @@ import { getDb } from './db.js'
 
 const now = () => Date.now()
 
-const JSON_COLUMNS = ['attachments', 'stats']
+const JSON_COLUMNS = ['attachments', 'stats', 'sources']
 
 function parseJson(value) {
   if (value == null) return null
@@ -41,20 +41,34 @@ export const Chats = {
     return getDb().prepare(`SELECT * FROM chats WHERE id = ?`).get(id)
   },
 
-  create({ title = 'New chat', model = null, provider = null, systemPrompt = null } = {}) {
+  create({
+    title = 'New chat',
+    model = null,
+    provider = null,
+    systemPrompt = null,
+    collectionId = null,
+  } = {}) {
     const id = nanoid()
     const ts = now()
     getDb()
       .prepare(
-        `INSERT INTO chats (id, title, model, provider, system_prompt, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO chats (id, title, model, provider, system_prompt, collection_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, title, model, provider, systemPrompt || null, ts, ts)
+      .run(id, title, model, provider, systemPrompt || null, collectionId || null, ts, ts)
     return this.get(id)
   },
 
   update(id, fields) {
-    const allowed = ['title', 'model', 'provider', 'pinned', 'system_prompt', 'active_leaf_id']
+    const allowed = [
+      'title',
+      'model',
+      'provider',
+      'pinned',
+      'system_prompt',
+      'active_leaf_id',
+      'collection_id',
+    ]
     const keys = Object.keys(fields).filter((k) => allowed.includes(k))
     if (keys.length === 0) return this.get(id)
     const set = keys.map((k) => `${k} = @${k}`).join(', ')
@@ -149,6 +163,7 @@ export const Messages = {
       content: 'content',
       thinking: 'thinking',
       stats: 'stats',
+      sources: 'sources',
       provider: 'provider',
       model: 'model',
       inputTokens: 'input_tokens',
@@ -348,5 +363,124 @@ export const Usage = {
       )
       .all()
     return { totals, byModel }
+  },
+}
+
+/* ------------------------ Knowledge base ------------------------- */
+
+export const Collections = {
+  list() {
+    return getDb()
+      .prepare(
+        `SELECT c.*,
+                COUNT(d.id) AS document_count,
+                COALESCE(SUM(d.chunk_count), 0) AS chunk_count,
+                COALESCE(SUM(d.status IN ('pending','processing')), 0) AS processing_count
+           FROM collections c
+           LEFT JOIN documents d ON d.collection_id = c.id
+          GROUP BY c.id
+          ORDER BY c.updated_at DESC`
+      )
+      .all()
+  },
+
+  get(id) {
+    return getDb().prepare(`SELECT * FROM collections WHERE id = ?`).get(id)
+  },
+
+  create({ name, description = null, embedModel }) {
+    const id = nanoid()
+    const ts = now()
+    getDb()
+      .prepare(
+        `INSERT INTO collections (id, name, description, embed_model, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, name, description, embedModel, ts, ts)
+    return this.get(id)
+  },
+
+  update(id, { name, description }) {
+    getDb()
+      .prepare(
+        `UPDATE collections SET name = COALESCE(?, name), description = COALESCE(?, description),
+                updated_at = ? WHERE id = ?`
+      )
+      .run(name ?? null, description ?? null, now(), id)
+    return this.get(id)
+  },
+
+  touch(id) {
+    getDb().prepare(`UPDATE collections SET updated_at = ? WHERE id = ?`).run(now(), id)
+  },
+
+  remove(id) {
+    const db = getDb()
+    db.transaction(() => {
+      db.prepare(`UPDATE chats SET collection_id = NULL WHERE collection_id = ?`).run(id)
+      db.prepare(`DELETE FROM collections WHERE id = ?`).run(id)
+    })()
+  },
+}
+
+export const Documents = {
+  listByCollection(collectionId) {
+    return getDb()
+      .prepare(`SELECT * FROM documents WHERE collection_id = ? ORDER BY created_at DESC`)
+      .all(collectionId)
+  },
+
+  get(id) {
+    return getDb().prepare(`SELECT * FROM documents WHERE id = ?`).get(id)
+  },
+
+  create({ collectionId, name, kind, size = 0, pages = null, chars = 0 }) {
+    const id = nanoid()
+    getDb()
+      .prepare(
+        `INSERT INTO documents (id, collection_id, name, kind, size, pages, chars, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, collectionId, name, kind, size, pages, chars, now())
+    Collections.touch(collectionId)
+    return this.get(id)
+  },
+
+  setStatus(id, status, { progress, error = null, chunkCount } = {}) {
+    getDb()
+      .prepare(
+        `UPDATE documents SET status = ?, error = ?,
+                progress = COALESCE(?, progress), chunk_count = COALESCE(?, chunk_count)
+          WHERE id = ?`
+      )
+      .run(status, error, progress ?? null, chunkCount ?? null, id)
+  },
+
+  remove(id) {
+    getDb().prepare(`DELETE FROM documents WHERE id = ?`).run(id)
+  },
+}
+
+export const Chunks = {
+  insertMany(documentId, chunks) {
+    const db = getDb()
+    const stmt = db.prepare(
+      `INSERT INTO chunks (document_id, idx, page, text, embedding) VALUES (?, ?, ?, ?, ?)`
+    )
+    db.transaction(() => {
+      for (const c of chunks) stmt.run(documentId, c.idx, c.page, c.text, c.embedding)
+    })()
+  },
+
+  /** All chunks of ready documents in a collection (for vector search). */
+  forCollection(collectionId) {
+    return getDb()
+      .prepare(
+        `SELECT ch.id, ch.document_id, ch.idx, ch.page, ch.text, ch.embedding, d.name AS document_name
+           FROM chunks ch
+           JOIN documents d ON d.id = ch.document_id
+          WHERE d.collection_id = ? AND d.status = 'ready'`
+      )
+      .all(collectionId)
   },
 }

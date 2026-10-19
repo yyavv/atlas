@@ -61,3 +61,40 @@ CREATE TABLE IF NOT EXISTS usage_stats (
   cost          REAL    NOT NULL DEFAULT 0,
   PRIMARY KEY (day, provider, model)
 );
+
+-- Knowledge base: named collections of documents, split into embedded chunks
+-- for retrieval-augmented answers. Embeddings are float32 BLOBs (unit length).
+CREATE TABLE IF NOT EXISTS collections (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT,
+  embed_model TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+  id            TEXT PRIMARY KEY,
+  collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  kind          TEXT,                 -- pdf | text
+  size          INTEGER NOT NULL DEFAULT 0,
+  pages         INTEGER,
+  chars         INTEGER NOT NULL DEFAULT 0,
+  chunk_count   INTEGER NOT NULL DEFAULT 0,
+  status        TEXT NOT NULL DEFAULT 'pending', -- pending | processing | ready | error
+  progress      REAL NOT NULL DEFAULT 0,
+  error         TEXT,
+  created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_documents_collection ON documents(collection_id);
+
+CREATE TABLE IF NOT EXISTS chunks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  idx         INTEGER NOT NULL,
+  page        INTEGER,
+  text        TEXT NOT NULL,
+  embedding   BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id);

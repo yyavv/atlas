@@ -17,6 +17,8 @@ const ADDED_COLUMNS = [
   ['messages', 'stats', 'TEXT'],
   ['messages', 'parent_id', 'TEXT'],
   ['chats', 'active_leaf_id', 'TEXT'],
+  ['chats', 'collection_id', 'TEXT'],
+  ['messages', 'sources', 'TEXT'],
 ]
 
 // Before branching, each chat was a flat list. Link every message to the one

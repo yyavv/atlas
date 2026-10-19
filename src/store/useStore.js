@@ -450,6 +450,15 @@ export const useStore = create((set, get) => ({
       );
     }
     set((s) => ({ draftAttachments: [...s.draftAttachments, ...attachments] }));
+
+    const chars = attachments.reduce((n, a) => n + (a.content?.length || 0), 0);
+    const ctx = get().prefsFor(model?.key).options?.num_ctx || 8192;
+    if (model?.local && chars / 4 > ctx * 0.7) {
+      get().toast(
+        `Eklenen metin ~${Math.round(chars / 4000)}k token; modelin bağlamını (${Math.round(ctx / 1000)}k) aşabilir. Parametrelerden num_ctx'i artırın.`,
+        "error",
+      );
+    }
   },
 
   removeAttachment(index) {

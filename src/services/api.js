@@ -140,6 +140,13 @@ export const api = {
     }),
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
 
+  // files
+  extractFile: (name, mime, data) =>
+    request("/files/extract", {
+      method: "POST",
+      body: JSON.stringify({ name, mime, data }),
+    }),
+
   // ollama
   ollamaStatus: () => request("/ollama/status"),
   ollamaModels: () => request("/ollama/models"),

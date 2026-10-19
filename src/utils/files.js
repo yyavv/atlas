@@ -1,8 +1,12 @@
 // Turn dropped / pasted / picked files into message attachments.
 //   image → { type: 'image', name, mime, data (base64, no prefix) }
 //   text  → { type: 'text', name, content }
+//   pdf   → { type: 'text', kind: 'pdf', name, content, pages } (text extracted by the server)
+
+import { api } from '../services/api.js'
 
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
+const MAX_PDF_BYTES = 40 * 1024 * 1024
 const MAX_IMAGE_SIDE = 2048
 
 const TEXT_EXTENSIONS = new Set(
@@ -76,6 +80,19 @@ async function textAttachment(file) {
   return { type: 'text', name: file.name, content }
 }
 
+async function pdfAttachment(file) {
+  if (file.size > MAX_PDF_BYTES) throw new Error(`${file.name}: PDF çok büyük (en fazla 40 MB).`)
+  const dataUrl = await readAs(file, 'readAsDataURL')
+  try {
+    const out = await api.extractFile(file.name, 'application/pdf', dataUrl)
+    return { type: 'text', kind: 'pdf', name: file.name, content: out.content, pages: out.pages }
+  } catch (err) {
+    throw new Error(`${file.name}: ${err.message}`)
+  }
+}
+
+const isPdf = (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+
 function isTextFile(file) {
   return (
     file.type.startsWith('text/') ||
@@ -91,10 +108,10 @@ export async function readFiles(fileList) {
     try {
       if (file.type.startsWith('image/') && file.type !== 'image/svg+xml') {
         attachments.push(await imageAttachment(file))
+      } else if (isPdf(file)) {
+        attachments.push(await pdfAttachment(file))
       } else if (isTextFile(file) || file.type === '') {
         attachments.push(await textAttachment(file))
-      } else if (file.type === 'application/pdf') {
-        errors.push(`${file.name}: PDF henüz desteklenmiyor — metnini kopyalayıp yapıştırın.`)
       } else {
         errors.push(`${file.name}: desteklenmeyen dosya türü.`)
       }

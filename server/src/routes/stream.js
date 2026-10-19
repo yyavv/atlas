@@ -81,6 +81,7 @@ function sanitizeAttachments(raw) {
           type: "text",
           name: String(a.name || "file.txt"),
           content: a.content,
+          ...(a.kind === "pdf" ? { kind: "pdf", pages: Number(a.pages) || null } : {}),
         };
       }
       return null;

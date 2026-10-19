@@ -100,8 +100,8 @@ export default function Composer() {
                 className="icon-btn h-8 w-8 shrink-0"
                 title={
                   supports(model, 'vision')
-                    ? 'Dosya veya görsel ekle (sürükle-bırak / yapıştır da olur)'
-                    : 'Metin/kod dosyası ekle'
+                    ? 'Görsel, PDF veya dosya ekle (sürükle-bırak / yapıştır da olur)'
+                    : 'PDF, metin veya kod dosyası ekle'
                 }
                 onClick={() => fileRef.current?.click()}
               >

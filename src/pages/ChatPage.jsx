@@ -61,7 +61,7 @@ export default function ChatPage() {
           <div className="flex flex-col items-center gap-2 text-content-secondary">
             <ImagePlus size={28} className="text-accent animate-bounce" />
             <span className="text-sm font-medium">Dosyaları buraya bırakın</span>
-            <span className="text-xs text-content-tertiary">Görseller ve metin/kod dosyaları</span>
+            <span className="text-xs text-content-tertiary">Görseller, PDF ve metin/kod dosyaları</span>
           </div>
         </div>
       )}

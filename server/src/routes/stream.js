@@ -295,8 +295,12 @@ function classifyProviderError(err, provider, model, debug = null) {
  *   options?: object,          // temperature, top_p, top_k, num_ctx, num_predict, …
  *   keepAlive?: string,        // Ollama keep_alive, e.g. "5m", "-1"
  *   mode?: 'send' | 'regenerate' | 'edit',
- *   editMessageId?: string,    // when mode === 'edit'
+ *   editMessageId?: string,        // edit: the user message being rewritten
+ *   regenerateMessageId?: string,  // regenerate: the answer to redo (default: last)
  * }
+ *
+ * Edits and regenerations never delete anything: they add a sibling in the
+ * conversation tree and make the new branch active.
  *
  * Events: meta, thinking, delta, usage, done, title, error.
  */
@@ -312,6 +316,7 @@ router.post("/stream", async (req, res) => {
     keepAlive,
     mode = "send",
     editMessageId,
+    regenerateMessageId,
   } = req.body || {};
 
   const chat = Chats.get(chatId);
@@ -326,37 +331,38 @@ router.post("/stream", async (req, res) => {
       ? keepAlive.trim()
       : undefined;
 
-  // Resolve / mutate history depending on the requested mode.
+  // Work out where the new answer hangs in the conversation tree.
   let userMessage = null;
+  let answerParentId = null;
   try {
+    const path = Messages.path(chatId);
     if (mode === "edit" && editMessageId) {
       const target = Messages.get(editMessageId);
       // Keep the original attachments when an edit doesn't send new ones.
       const keptAttachments = rawAttachments ? attachments : target?.attachments;
-      if (target) {
-        Messages.removeFrom(chatId, target.created_at);
-      }
       userMessage = Messages.create({
         chatId,
+        parentId: target?.parent_id ?? null,
         role: "user",
         content: content ?? "",
         attachments: keptAttachments,
       });
     } else if (mode === "regenerate") {
-      // Drop trailing assistant message(s) so we re-answer the last user turn.
-      const history = Messages.listByChat(chatId);
-      for (let i = history.length - 1; i >= 0; i--) {
-        if (history[i].role === "assistant") Messages.remove(history[i].id);
-        else break;
-      }
+      const target =
+        (regenerateMessageId && Messages.get(regenerateMessageId)) ||
+        [...path].reverse().find((m) => m.role === "assistant");
+      // No answer to redo (e.g. it was deleted) → answer the last message.
+      answerParentId = target ? target.parent_id : path[path.length - 1]?.id ?? null;
     } else {
       userMessage = Messages.create({
         chatId,
+        parentId: path[path.length - 1]?.id ?? null,
         role: "user",
         content: content ?? "",
         attachments,
       });
     }
+    if (userMessage) answerParentId = userMessage.id;
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -373,14 +379,17 @@ router.post("/stream", async (req, res) => {
   });
   res.flushHeaders?.();
 
-  // Assistant placeholder we'll fill in as tokens arrive.
+  // Assistant placeholder we'll fill in as tokens arrive; it becomes the
+  // visible end of the conversation right away.
   const assistant = Messages.create({
     chatId,
+    parentId: answerParentId,
     role: "assistant",
     content: "",
     provider: model.provider,
     model: model.id,
   });
+  Chats.update(chatId, { active_leaf_id: assistant.id });
 
   sse(res, "meta", {
     userMessageId: userMessage?.id || null,
@@ -400,8 +409,10 @@ router.post("/stream", async (req, res) => {
     if (!res.writableEnded) controller.abort();
   });
 
-  const history = Messages.listByChat(chatId).filter(
-    (m) => m.id !== assistant.id,
+  // The branch leading to this answer. Failed/empty answers are skipped —
+  // models reject empty assistant turns.
+  const history = Messages.pathTo(chatId, answerParentId).filter(
+    (m) => !(m.role === "assistant" && !m.content?.trim()),
   );
   const requestDebug = {
     model: model.id,

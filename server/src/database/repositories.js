@@ -54,7 +54,7 @@ export const Chats = {
   },
 
   update(id, fields) {
-    const allowed = ['title', 'model', 'provider', 'pinned', 'system_prompt']
+    const allowed = ['title', 'model', 'provider', 'pinned', 'system_prompt', 'active_leaf_id']
     const keys = Object.keys(fields).filter((k) => allowed.includes(k))
     if (keys.length === 0) return this.get(id)
     const set = keys.map((k) => `${k} = @${k}`).join(', ')
@@ -106,6 +106,7 @@ export const Messages = {
     content = '',
     thinking = null,
     attachments = null,
+    parentId = null,
     provider = null,
     model = null,
     inputTokens = 0,
@@ -118,14 +119,15 @@ export const Messages = {
     getDb()
       .prepare(
         `INSERT INTO messages
-           (id, chat_id, role, content, thinking, attachments, provider, model,
+           (id, chat_id, parent_id, role, content, thinking, attachments, provider, model,
             input_tokens, output_tokens, cost, error, created_at)
-         VALUES (@id, @chatId, @role, @content, @thinking, @attachments, @provider, @model,
+         VALUES (@id, @chatId, @parentId, @role, @content, @thinking, @attachments, @provider, @model,
                  @inputTokens, @outputTokens, @cost, @error, @ts)`
       )
       .run({
         id,
         chatId,
+        parentId,
         role,
         content,
         thinking,
@@ -171,12 +173,71 @@ export const Messages = {
     getDb().prepare(`DELETE FROM messages WHERE id = ?`).run(id)
   },
 
-  // Delete a message and everything that came after it in the chat
-  // (used by edit + regenerate).
-  removeFrom(chatId, createdAt) {
+  /* ----- conversation tree -----
+   * Messages form a tree through parent_id: editing a message or
+   * regenerating an answer adds a sibling instead of overwriting. The chat's
+   * active_leaf_id picks which branch is shown. */
+
+  // Children grouped by parent ("" = top level), oldest first.
+  _children(all) {
+    const children = new Map()
+    for (const m of all) {
+      const key = m.parent_id || ''
+      if (!children.has(key)) children.set(key, [])
+      children.get(key).push(m)
+    }
+    return children
+  },
+
+  /** Root → leaf list of messages, each annotated with its sibling branch info. */
+  pathTo(chatId, leafId) {
+    const all = this.listByChat(chatId)
+    if (all.length === 0) return []
+    const byId = new Map(all.map((m) => [m.id, m]))
+    let node = byId.get(leafId) || all[all.length - 1]
+    const path = []
+    while (node) {
+      path.push(node)
+      node = node.parent_id ? byId.get(node.parent_id) : null
+    }
+    path.reverse()
+    const children = this._children(all)
+    return path.map((m) => {
+      const siblings = children.get(m.parent_id || '') || [m]
+      return {
+        ...m,
+        branch: { index: siblings.findIndex((s) => s.id === m.id), siblings: siblings.map((s) => s.id) },
+      }
+    })
+  },
+
+  path(chatId) {
+    return this.pathTo(chatId, Chats.get(chatId)?.active_leaf_id)
+  },
+
+  /** Follow the newest child down from a message to the end of its branch. */
+  latestLeaf(chatId, fromId) {
+    const children = this._children(this.listByChat(chatId))
+    let id = fromId
+    for (;;) {
+      const kids = children.get(id)
+      if (!kids?.length) return id
+      id = kids[kids.length - 1].id
+    }
+  },
+
+  /** Delete a message and every reply that branches off it. */
+  removeSubtree(id) {
     getDb()
-      .prepare(`DELETE FROM messages WHERE chat_id = ? AND created_at >= ?`)
-      .run(chatId, createdAt)
+      .prepare(
+        `WITH RECURSIVE sub(id) AS (
+           SELECT id FROM messages WHERE id = ?
+           UNION ALL
+           SELECT m.id FROM messages m JOIN sub ON m.parent_id = sub.id
+         )
+         DELETE FROM messages WHERE id IN (SELECT id FROM sub)`
+      )
+      .run(id)
   },
 }
 

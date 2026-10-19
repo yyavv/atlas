@@ -332,10 +332,35 @@ export const useStore = create((set, get) => ({
     set({ activeChat: updated });
   },
 
+  // Removes the message and every reply branching off it; the server
+  // answers with the branch to show next.
   async deleteMessage(id) {
-    if (get().streaming) return;
-    set((s) => ({ messages: s.messages.filter((m) => m.id !== id) }));
-    if (!String(id).startsWith("tmp-")) await api.deleteMessage(id).catch(() => {});
+    const { streaming, activeChatId } = get();
+    if (streaming || String(id).startsWith("tmp-")) return;
+    try {
+      const { messages } = await api.deleteMessage(id);
+      if (get().activeChatId === activeChatId) set({ messages });
+    } catch (err) {
+      get().toast(`Silinemedi: ${err.message}`, "error");
+    }
+  },
+
+  /** Show a sibling version of a message (‹ 1/2 ›) and the branch under it. */
+  async switchBranch(messageId) {
+    const { streaming, activeChatId } = get();
+    if (streaming || !activeChatId) return;
+    const { messages } = await api.switchBranch(activeChatId, messageId);
+    if (get().activeChatId === activeChatId) set({ messages });
+  },
+
+  // Re-read the active branch so new messages get their sibling info.
+  async _reloadPath(chatId) {
+    try {
+      const chat = await api.getChat(chatId);
+      if (get().activeChatId === chatId && !get().streaming) set({ messages: chat.messages });
+    } catch {
+      /* keep what we have */
+    }
   },
 
   /* --------------------------- settings ---------------------------- */
@@ -602,6 +627,7 @@ export const useStore = create((set, get) => ({
           }));
           get().refreshChats();
           get().refreshRunning();
+          get()._reloadPath(payload.chatId);
         },
         onError: (err) => {
           const code = err.code ? ` [${err.code}]` : "";
@@ -691,15 +717,22 @@ export const useStore = create((set, get) => ({
     return true;
   },
 
-  async regenerate() {
+  // Answer again from the point of `messageId` (default: the last answer).
+  // The old answer stays as a sibling branch.
+  async regenerate(messageId) {
     const { activeChatId, messages, streaming } = get();
     if (!activeChatId || streaming) return;
-    // Drop trailing assistant message in the UI.
-    const trimmed = [...messages];
-    while (trimmed.length && trimmed[trimmed.length - 1].role === "assistant")
-      trimmed.pop();
-    set({ messages: trimmed });
-    get()._run({ chatId: activeChatId, mode: "regenerate" });
+    let idx = messageId ? messages.findIndex((m) => m.id === messageId) : -1;
+    if (idx === -1) {
+      idx = messages.length;
+      while (idx > 0 && messages[idx - 1].role === "assistant") idx--;
+    }
+    set({ messages: messages.slice(0, idx) });
+    get()._run({
+      chatId: activeChatId,
+      mode: "regenerate",
+      regenerateMessageId: messages[idx]?.role === "assistant" ? messages[idx].id : undefined,
+    });
   },
 
   async editMessage(messageId, newContent) {
@@ -707,9 +740,10 @@ export const useStore = create((set, get) => ({
     if (!activeChatId || streaming) return;
     const idx = messages.findIndex((m) => m.id === messageId);
     if (idx === -1) return;
-    // Keep everything up to the edited message; replace its content.
+    // Show the branch up to the edited message with the new text; the old
+    // version stays reachable through the ‹ › switcher.
     const kept = messages.slice(0, idx);
-    kept.push({ ...messages[idx], content: newContent });
+    kept.push({ ...messages[idx], id: `tmp-${Date.now()}`, content: newContent, branch: null });
     set({ messages: kept });
     get()._run({
       chatId: activeChatId,

@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS chats (
   provider    TEXT,
   pinned      INTEGER NOT NULL DEFAULT 0,
   system_prompt TEXT,
+  active_leaf_id TEXT,  -- last message of the branch currently shown
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
@@ -18,6 +19,7 @@ CREATE TABLE IF NOT EXISTS chats (
 CREATE TABLE IF NOT EXISTS messages (
   id            TEXT PRIMARY KEY,
   chat_id       TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  parent_id     TEXT,  -- previous message in the conversation tree (NULL = first)
   role          TEXT NOT NULL CHECK (role IN ('system','user','assistant')),
   content       TEXT NOT NULL DEFAULT '',
   thinking      TEXT,
@@ -33,6 +35,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
+-- idx_messages_parent is created in db.js migrate(), after parent_id exists.
 
 -- Generic key/value app settings (theme, default model, system prompt, etc.)
 CREATE TABLE IF NOT EXISTS settings (

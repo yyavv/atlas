@@ -1,5 +1,16 @@
 import { useState } from 'react'
-import { Copy, Check, Pencil, RefreshCw, Trash2, Gauge, Clock, AlertTriangle } from 'lucide-react'
+import {
+  Copy,
+  Check,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Gauge,
+  Clock,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
 import { useStore } from '../store/useStore.js'
 import { useClipboard } from '../hooks/useClipboard.js'
 import { useAutoResize } from '../hooks/useAutoResize.js'
@@ -59,7 +70,7 @@ function UserMessage({ message }) {
           />
           <div className="flex items-center justify-end gap-2 px-1 pt-1">
             <span className="mr-auto text-[0.6875rem] text-content-tertiary">
-              Sonraki mesajlar silinip yanıt yeniden üretilecek
+              Yeni bir dal açılır; önceki sürüme ‹ › ile dönebilirsiniz
             </span>
             <button
               className="btn-ghost px-3 py-1.5"
@@ -82,25 +93,32 @@ function UserMessage({ message }) {
               {message.content}
             </div>
           )}
-          <div className="mt-1 flex translate-y-1 items-center gap-0.5 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
-            <ActionButton
-              icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
-              label={copied ? 'Kopyalandı' : 'Kopyala'}
-              onClick={() => copy(message.content)}
-            />
-            {!streaming && (
-              <>
-                <ActionButton
-                  icon={<Pencil size={14} />}
-                  label="Düzenle"
-                  onClick={() => {
-                    setDraft(message.content)
-                    setEditing(true)
-                  }}
-                />
-                <ActionButton icon={<Trash2 size={14} />} label="Sil" onClick={() => deleteMessage(message.id)} />
-              </>
-            )}
+          <div className="mt-1 flex items-center gap-0.5">
+            <div className="flex translate-y-1 items-center gap-0.5 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+              <ActionButton
+                icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
+                label={copied ? 'Kopyalandı' : 'Kopyala'}
+                onClick={() => copy(message.content)}
+              />
+              {!streaming && (
+                <>
+                  <ActionButton
+                    icon={<Pencil size={14} />}
+                    label="Düzenle"
+                    onClick={() => {
+                      setDraft(message.content)
+                      setEditing(true)
+                    }}
+                  />
+                  <ActionButton
+                    icon={<Trash2 size={14} />}
+                    label="Sil (bu mesaj ve altındaki yanıtlar)"
+                    onClick={() => deleteMessage(message.id)}
+                  />
+                </>
+              )}
+            </div>
+            <BranchNav message={message} />
           </div>
         </>
       )}
@@ -167,7 +185,7 @@ function AssistantMessage({ message, isLast }) {
                 </div>
               </div>
               {isLast && !streaming && (
-                <button className="btn-ghost mt-2 px-2.5 py-1 text-xs" onClick={regenerate}>
+                <button className="btn-ghost mt-2 px-2.5 py-1 text-xs" onClick={() => regenerate(message.id)}>
                   <RefreshCw size={12} /> Tekrar dene
                 </button>
               )}
@@ -178,6 +196,7 @@ function AssistantMessage({ message, isLast }) {
         {!isStreaming && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6875rem] text-content-tertiary">
             <div className="flex items-center gap-0.5">
+              <BranchNav message={message} />
               {message.content && (
                 <ActionButton
                   icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
@@ -185,8 +204,12 @@ function AssistantMessage({ message, isLast }) {
                   onClick={() => copy(message.content)}
                 />
               )}
-              {isLast && !streaming && (
-                <ActionButton icon={<RefreshCw size={14} />} label="Yeniden üret" onClick={regenerate} />
+              {!streaming && (
+                <ActionButton
+                  icon={<RefreshCw size={14} />}
+                  label={isLast ? 'Yeniden üret' : 'Buradan yeniden üret (yeni dal)'}
+                  onClick={() => regenerate(message.id)}
+                />
               )}
               {!streaming && (
                 <ActionButton icon={<Trash2 size={14} />} label="Sil" onClick={() => deleteMessage(message.id)} />
@@ -240,6 +263,40 @@ function Stats({ message }) {
         </span>
       )}
       {message.cost > 0 && <span title="Tahmini maliyet">{formatCost(message.cost)}</span>}
+    </div>
+  )
+}
+
+// ‹ 2/3 › — switch between versions of this message (edits / regenerations).
+function BranchNav({ message }) {
+  const switchBranch = useStore((s) => s.switchBranch)
+  const streaming = useStore((s) => s.streaming)
+  const branch = message.branch
+  if (!branch || branch.siblings.length < 2) return null
+  const { index, siblings } = branch
+  const go = (i) => !streaming && switchBranch(siblings[i])
+
+  return (
+    <div className="flex items-center text-[0.6875rem] tabular-nums text-content-tertiary animate-fade-in">
+      <button
+        className="icon-btn h-6 w-6"
+        disabled={index === 0 || streaming}
+        onClick={() => go(index - 1)}
+        title="Önceki sürüm"
+      >
+        <ChevronLeft size={14} />
+      </button>
+      <span className="min-w-[2.25rem] text-center">
+        {index + 1} / {siblings.length}
+      </span>
+      <button
+        className="icon-btn h-6 w-6"
+        disabled={index === siblings.length - 1 || streaming}
+        onClick={() => go(index + 1)}
+        title="Sonraki sürüm"
+      >
+        <ChevronRight size={14} />
+      </button>
     </div>
   )
 }

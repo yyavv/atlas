@@ -58,7 +58,7 @@ stored locally in the SQLite database and never leaves your machine.
 | `npm run build` | Production build of the web frontend → `dist/` |
 | `npm run tauri:dev` | Express + the Tauri desktop window |
 | `npm run tauri:build` | Build the desktop installer |
-| `node scripts/gen-icons.mjs` | Regenerate placeholder app icons |
+| `npx tauri icon assets/logo.png` | Regenerate app icons from the logo |
 
 ---
 
@@ -96,7 +96,7 @@ ai-chat-bot/
 │   ├── hooks/                  # useAutoResize, useClipboard
 │   └── utils/                  # formatting helpers
 ├── src-tauri/              # Tauri desktop shell (Rust)
-└── scripts/                # icon generator
+└── assets/                 # logo source (logo.svg) + 1024px logo.png for icons
 ```
 
 ### Provider system

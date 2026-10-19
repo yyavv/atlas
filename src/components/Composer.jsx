@@ -66,7 +66,7 @@ export default function Composer() {
             .
           </div>
         )}
-        <div className="rounded-2xl border border-border bg-surface-2 shadow-lg shadow-black/5 transition-colors focus-within:border-border-strong dark:shadow-black/20">
+        <div className="composer-box rounded-2xl border border-border bg-surface-2 shadow-lg shadow-black/5 focus-within:border-border-strong dark:shadow-black/20">
           {attachments.length > 0 && (
             <div className="px-3 pt-3">
               <Attachments items={attachments} onRemove={removeAttachment} />
@@ -117,7 +117,7 @@ export default function Composer() {
               {streaming ? (
                 <button
                   onClick={stop}
-                  className="btn h-8 w-8 rounded-lg bg-surface-3 text-content-primary hover:bg-border-strong"
+                  className="btn h-8 w-8 rounded-lg bg-surface-3 text-content-primary animate-spin-in hover:bg-border-strong"
                   title="Durdur (Esc)"
                 >
                   <Square size={14} className="fill-current" />
@@ -126,10 +126,10 @@ export default function Composer() {
                 <button
                   onClick={submit}
                   disabled={!canSend}
-                  className="btn h-8 w-8 rounded-lg bg-accent text-white hover:bg-accent-hover disabled:bg-surface-3 disabled:text-content-tertiary"
+                  className="btn group/send h-8 w-8 rounded-lg bg-accent text-white shadow-sm shadow-accent/30 hover:bg-accent-hover hover:shadow-md hover:shadow-accent/40 disabled:bg-surface-3 disabled:text-content-tertiary disabled:shadow-none"
                   title="Gönder"
                 >
-                  <ArrowUp size={18} />
+                  <ArrowUp size={18} className="transition-transform duration-200 group-hover/send:-translate-y-0.5" />
                 </button>
               )}
             </div>
@@ -175,7 +175,12 @@ function ThinkToggle({ model, prefs }) {
           : 'text-content-tertiary hover:bg-surface-3 hover:text-content-primary'
       }`}
     >
-      {on ? <Lightbulb size={16} fill="currentColor" fillOpacity={0.25} /> : <LightbulbOff size={16} />}
+      {/* key → the icon remounts, replaying its animation on every switch */}
+      {on ? (
+        <Lightbulb key="on" size={16} fill="currentColor" fillOpacity={0.25} className="animate-bulb-on" />
+      ) : (
+        <LightbulbOff key="off" size={16} className="animate-pop" />
+      )}
       <span className="hidden text-xs md:inline">{supported ? label : 'Düşünme yok'}</span>
     </button>
   )
@@ -233,6 +238,7 @@ function ContextMeter({ model, prefs }) {
           strokeDasharray={c}
           strokeDashoffset={c * (1 - pct)}
           strokeLinecap="round"
+          className="transition-[stroke-dashoffset] duration-700 ease-out"
         />
       </svg>
       <span className="hidden sm:inline">

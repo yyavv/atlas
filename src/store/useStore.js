@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   chatFontSize: "md", // sm | md | lg | xl — message text
   chatFont: "sans", // sans | serif | mono
   lineHeight: "normal", // compact | normal | relaxed
+  motion: "system", // system | full | reduced
   autoTitle: true,
   sendOnEnter: true,
   showStats: true,
@@ -46,6 +47,7 @@ const APPEARANCE_KEYS = [
   "chatFontSize",
   "chatFont",
   "lineHeight",
+  "motion",
 ];
 
 function cacheAppearance(settings) {

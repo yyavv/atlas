@@ -51,10 +51,10 @@ export default function MessageList() {
       {showJump && (
         <button
           onClick={jump}
-          className="popover absolute bottom-3 left-1/2 grid h-8 w-8 -translate-x-1/2 place-items-center text-content-secondary transition-colors hover:text-content-primary animate-fade-in-fast"
+          className="popover absolute bottom-3 left-1/2 grid h-8 w-8 -translate-x-1/2 place-items-center text-content-secondary transition-colors hover:text-content-primary animate-pop-in"
           title="En alta git"
         >
-          <ArrowDown size={16} />
+          <ArrowDown size={16} className="animate-bounce [animation-iteration-count:2]" />
         </button>
       )}
     </div>

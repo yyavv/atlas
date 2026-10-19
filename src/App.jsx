@@ -27,7 +27,8 @@ export default function App() {
   useEffect(() => {
     const onFocus = () => {
       const s = useStore.getState()
-      if (s.ready && !s.auth.locked) refreshCatalog()
+      // Only once data has loaded — before that the lock state isn't known yet.
+      if (s.catalog.providers.length > 0 && !s.auth.locked) refreshCatalog()
     }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
@@ -48,7 +49,15 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-surface-0">
-      {!sidebarCollapsed && <Sidebar />}
+      {/* Kept mounted so collapsing can animate; `inert` takes it out of tab order. */}
+      <div
+        inert={sidebarCollapsed ? '' : undefined}
+        className={`shrink-0 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          sidebarCollapsed ? 'w-0' : 'w-64'
+        }`}
+      >
+        <Sidebar />
+      </div>
       <main className="relative flex min-w-0 flex-1 flex-col">
         {ready ? (
           <ChatPage />

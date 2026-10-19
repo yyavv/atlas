@@ -9,6 +9,7 @@ export default function LockScreen() {
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
 
   const submit = async (e) => {
     e.preventDefault()
@@ -19,6 +20,7 @@ export default function LockScreen() {
       await unlock(password)
     } catch (err) {
       setError(err.code === 'WRONG_PASSWORD' ? 'Şifre yanlış.' : err.message)
+      setAttempt((n) => n + 1)
       setPassword('')
       setBusy(false)
     }
@@ -27,15 +29,19 @@ export default function LockScreen() {
   return (
     <div className="flex h-full w-full items-center justify-center bg-surface-0 px-4">
       <form onSubmit={submit} className="w-full max-w-sm text-center animate-fade-in">
-        <Logo size={52} className="mx-auto mb-5" />
+        <div className="relative mx-auto mb-5 h-[52px] w-[52px]">
+          <div className="absolute inset-0 rounded-full bg-accent/40 blur-xl animate-halo" />
+          <Logo size={52} className="relative animate-float" />
+        </div>
         <h1 className="flex items-center justify-center gap-2 text-lg font-semibold text-content-primary">
           <Lock size={16} className="text-content-tertiary" /> Atlas kilitli
         </h1>
         <p className="mt-1 text-sm text-content-tertiary">Devam etmek için şifrenizi girin.</p>
 
         <div
-          className={`mt-6 flex items-center rounded-xl border bg-surface-2 pr-1.5 transition-colors focus-within:border-border-strong ${
-            error ? 'border-red-500/60' : 'border-border'
+          key={attempt}
+          className={`composer-box mt-6 flex items-center rounded-xl border bg-surface-2 pr-1.5 focus-within:border-border-strong ${
+            error ? 'border-red-500/60 animate-shake' : 'border-border'
           }`}
         >
           <input
@@ -60,7 +66,7 @@ export default function LockScreen() {
           </button>
         </div>
 
-        {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {error && <p className="mt-2 text-sm text-red-600 animate-fade-in dark:text-red-400">{error}</p>}
 
         <button type="submit" disabled={!password || busy} className="btn-accent mt-4 w-full py-2.5">
           {busy ? <Loader2 size={16} className="animate-spin" /> : 'Kilidi aç'}

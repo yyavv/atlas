@@ -213,6 +213,11 @@ function ChatRow({ chat, active, onSelect }) {
           : 'text-content-secondary hover:bg-surface-2 hover:text-content-primary'
       }`}
     >
+      <span
+        className={`absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-accent transition-transform duration-200 ${
+          active ? 'scale-y-100' : 'scale-y-0'
+        }`}
+      />
       <button
         onClick={onSelect}
         onDoubleClick={() => {
@@ -221,7 +226,10 @@ function ChatRow({ chat, active, onSelect }) {
         }}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
-        <span className="truncate">{chat.title === 'New chat' || !chat.title ? 'Yeni sohbet' : chat.title}</span>
+        {/* key → a new (e.g. model-written) title fades in */}
+        <span key={chat.title} className="truncate animate-fade-in">
+          {chat.title === 'New chat' || !chat.title ? 'Yeni sohbet' : chat.title}
+        </span>
       </button>
 
       <button
@@ -238,7 +246,7 @@ function ChatRow({ chat, active, onSelect }) {
       {menuOpen && (
         <>
           <div className="fixed inset-0 z-10" onClick={closeMenu} />
-          <div className="popover absolute right-1 top-9 z-20 w-44 overflow-hidden py-1 animate-fade-in-fast">
+          <div className="popover absolute right-1 top-9 z-20 w-44 overflow-hidden py-1 origin-top-right animate-pop-in">
             <MenuItem
               icon={chat.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               label={chat.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle'}

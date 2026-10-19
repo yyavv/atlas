@@ -13,20 +13,20 @@ export default function Attachments({ items, onRemove, align = 'start' }) {
       <div className={`flex flex-wrap gap-2 ${align === 'end' ? 'justify-end' : ''}`}>
         {items.map((a, i) =>
           a.type === 'image' ? (
-            <div key={i} className="group/att relative">
+            <div key={i} className="group/att relative animate-pop-in">
               <button
                 onClick={() => setPreview(a)}
                 className="block h-16 w-16 overflow-hidden rounded-lg border border-border bg-surface-2"
                 title={a.name}
               >
-                <img src={imageSrc(a)} alt={a.name} className="h-full w-full object-cover" />
+                <img src={imageSrc(a)} alt={a.name} className="h-full w-full object-cover transition-transform duration-300 hover:scale-110" />
               </button>
               {onRemove && <RemoveButton onClick={() => onRemove(i)} />}
             </div>
           ) : (
             <div
               key={i}
-              className="group/att relative flex h-16 max-w-[14rem] items-center gap-2.5 rounded-lg border border-border bg-surface-2 py-2 pl-2.5 pr-3"
+              className="group/att relative flex h-16 max-w-[14rem] animate-pop-in items-center gap-2.5 rounded-lg border border-border bg-surface-2 py-2 pl-2.5 pr-3"
               title={a.name}
             >
               <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-accent/15 text-accent">
@@ -52,7 +52,7 @@ export default function Attachments({ items, onRemove, align = 'start' }) {
           <img
             src={imageSrc(preview)}
             alt={preview.name}
-            className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+            className="max-h-full max-w-full rounded-lg object-contain shadow-2xl animate-scale-in"
           />
         </div>
       )}

@@ -11,6 +11,7 @@ export function useAppearance() {
   const chatFontSize = useStore((s) => s.settings.chatFontSize)
   const chatFont = useStore((s) => s.settings.chatFont)
   const lineHeight = useStore((s) => s.settings.lineHeight)
+  const motion = useStore((s) => s.settings.motion)
 
   useEffect(() => {
     const root = document.documentElement
@@ -37,5 +38,6 @@ export function useAppearance() {
     root.chatSize = chatFontSize
     root.chatFont = chatFont
     root.lineHeight = lineHeight
-  }, [chatWidth, uiScale, chatFontSize, chatFont, lineHeight])
+    root.motion = motion
+  }, [chatWidth, uiScale, chatFontSize, chatFont, lineHeight, motion])
 }

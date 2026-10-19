@@ -11,7 +11,7 @@ export default function Toasts() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="popover pointer-events-auto flex w-full items-start gap-2.5 px-3.5 py-2.5 text-sm animate-fade-in"
+          className="popover pointer-events-auto flex w-full items-start gap-2.5 px-3.5 py-2.5 text-sm animate-rise-in"
         >
           {t.kind === 'error' ? (
             <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-500 dark:text-red-400" />

@@ -37,7 +37,7 @@ export default function CodeBlock({ children }) {
             onClick={handleCopy}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.6875rem] text-content-tertiary transition-colors hover:bg-surface-3 hover:text-content-primary"
           >
-            {copied ? <Check size={13} /> : <Copy size={13} />}
+            {copied ? <Check size={13} className="animate-pop text-emerald-500" /> : <Copy size={13} />}
             {copied ? 'Kopyalandı' : 'Kopyala'}
           </button>
         </div>

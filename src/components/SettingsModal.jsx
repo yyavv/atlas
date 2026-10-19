@@ -72,7 +72,7 @@ export default function SettingsModal() {
         <button onClick={closeSettings} className="icon-btn absolute right-3 top-3 h-8 w-8" title="Kapat">
           <X size={18} />
         </button>
-        <div className="p-6">
+        <div key={tab} className="p-6 animate-fade-in">
           {tab === 'general' && <GeneralTab />}
           {tab === 'appearance' && <AppearanceTab />}
           {tab === 'ollama' && <OllamaTab />}
@@ -307,6 +307,18 @@ function AppearanceTab() {
         />
       </Section>
 
+      <Section title="Animasyonlar" desc="“Sistem”, işletim sisteminizdeki “hareketi azalt” tercihine uyar.">
+        <Segmented
+          value={settings.motion}
+          onChange={(v) => updateSetting('motion', v)}
+          options={[
+            { value: 'system', label: 'Sistem' },
+            { value: 'full', label: 'Açık' },
+            { value: 'reduced', label: 'Kapalı' },
+          ]}
+        />
+      </Section>
+
       <button
         className="btn-ghost px-3 py-1.5 text-xs"
         onClick={() =>
@@ -332,6 +344,7 @@ const APPEARANCE_DEFAULTS = {
   chatFont: 'sans',
   lineHeight: 'normal',
   chatWidth: 'normal',
+  motion: 'system',
 }
 
 const PREVIEW_TEXT =
@@ -836,7 +849,7 @@ function PullModel() {
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
             <div
-              className={`h-full rounded-full bg-accent transition-[width] duration-300 ${pct === null ? 'w-1/3 animate-pulse' : ''}`}
+              className={`progress-stripes h-full rounded-full bg-accent transition-[width] duration-300 ${pct === null ? 'w-1/3' : ''}`}
               style={pct !== null ? { width: `${pct}%` } : undefined}
             />
           </div>

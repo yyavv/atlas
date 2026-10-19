@@ -34,7 +34,7 @@ function UserMessage({ message }) {
   }
 
   return (
-    <div className="group mb-7 flex flex-col items-end animate-fade-in">
+    <div className="group mb-7 flex flex-col items-end animate-slide-in-right">
       {message.attachments?.length > 0 && (
         <div className="mb-2 max-w-[85%]">
           <Attachments items={message.attachments} align="end" />
@@ -82,9 +82,9 @@ function UserMessage({ message }) {
               {message.content}
             </div>
           )}
-          <div className="mt-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="mt-1 flex translate-y-1 items-center gap-0.5 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
             <ActionButton
-              icon={copied ? <Check size={14} /> : <Copy size={14} />}
+              icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
               label={copied ? 'Kopyalandı' : 'Kopyala'}
               onClick={() => copy(message.content)}
             />
@@ -124,9 +124,9 @@ function AssistantMessage({ message, isLast }) {
   const hasThinking = Boolean(message.thinking)
 
   return (
-    <div className="group mb-7 animate-fade-in">
+    <div className="group mb-7 animate-rise-in">
       <div className="mb-2 flex items-center gap-[8px]">
-        <Logo size={22} />
+        <Logo size={22} className={isStreaming ? 'animate-pulse' : ''} />
         <span className="text-xs font-medium text-content-secondary">{modelLabel}</span>
       </div>
 
@@ -136,8 +136,12 @@ function AssistantMessage({ message, isLast }) {
         {message.content ? (
           <Markdown content={message.content} />
         ) : isStreaming && !hasThinking ? (
-          <div className="flex items-center gap-1.5 py-1 text-content-tertiary">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-content-tertiary" />
+          <div className="flex items-center gap-2.5 py-1.5 text-content-tertiary">
+            <span className="typing-dots">
+              <span />
+              <span />
+              <span />
+            </span>
             <span className="shimmer-text text-sm">
               {message.provider === 'ollama' ? 'Model hazırlanıyor…' : 'Yanıt bekleniyor…'}
             </span>
@@ -176,7 +180,7 @@ function AssistantMessage({ message, isLast }) {
             <div className="flex items-center gap-0.5">
               {message.content && (
                 <ActionButton
-                  icon={copied ? <Check size={14} /> : <Copy size={14} />}
+                  icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
                   label={copied ? 'Kopyalandı' : 'Kopyala'}
                   onClick={() => copy(message.content)}
                 />
@@ -202,7 +206,7 @@ function Stats({ message }) {
   if (!tokens && !stats) return null
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 opacity-0 transition-opacity group-hover:opacity-100">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
       <span className="h-3 w-px bg-border-strong" />
       {stats?.tokensPerSec ? (
         <span className="flex items-center gap-1" title="Üretim hızı">

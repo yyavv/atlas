@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = {
   ollamaUrl: "",
   autoLockMinutes: 0, // 0 = never (only when a password is set)
   autoCompact: true, // summarise older messages when the context is ~80% full
+  memory: "auto", // long-term memory: auto | explicit (only when asked) | off
 };
 
 // Appearance is mirrored to localStorage so the lock screen (shown before the
@@ -119,6 +120,8 @@ export const useStore = create((set, get) => ({
   draftCollectionId: null, // knowledge-base collection for a chat that doesn't exist yet
   collections: [],
   libraryOpen: false,
+  memories: [],
+  memoryMax: 100,
   searchQuery: "",
   streaming: false,
   compacting: false,
@@ -236,6 +239,7 @@ export const useStore = create((set, get) => ({
       draftCollectionId: null,
       collections: [],
       libraryOpen: false,
+      memories: [],
       modelPrefs: {},
       searchQuery: "",
       streaming: false,
@@ -407,6 +411,54 @@ export const useStore = create((set, get) => ({
 
   // Removes the message and every reply branching off it; the server
   // answers with the branch to show next.
+  /* ------------------------ long-term memory ------------------------ */
+  async loadMemories() {
+    try {
+      const { memories, max } = await api.listMemories();
+      set({ memories, memoryMax: max });
+    } catch {
+      /* keep previous list */
+    }
+  },
+
+  async addMemory(content) {
+    const memory = await api.addMemory(content);
+    set((s) => ({ memories: [...s.memories, memory] }));
+  },
+
+  async updateMemory(id, content) {
+    const memory = await api.updateMemory(id, content);
+    set((s) => ({ memories: s.memories.map((m) => (m.id === id ? memory : m)) }));
+  },
+
+  async deleteMemory(id) {
+    await api.deleteMemory(id);
+    set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
+  },
+
+  async clearMemories() {
+    await api.clearMemories();
+    set({ memories: [] });
+  },
+
+  /** Revert what an answer saved to / removed from memory. */
+  async undoMemory(messageId) {
+    try {
+      const { memories } = await api.undoMemory(messageId);
+      set((s) => ({
+        memories,
+        messages: s.messages.map((m) =>
+          m.id === messageId && m.stats?.memory
+            ? { ...m, stats: { ...m.stats, memory: { ...m.stats.memory, undone: true } } }
+            : m,
+        ),
+      }));
+      get().toast("Bellek değişikliği geri alındı");
+    } catch (err) {
+      get().toast(err.message, "error");
+    }
+  },
+
   /* ------------------------ knowledge base ------------------------ */
   async loadCollections() {
     try {
@@ -750,6 +802,13 @@ export const useStore = create((set, get) => ({
             chats: s.chats.map((c) => (c.id === id ? { ...c, title } : c)),
             activeChat:
               s.activeChatId === id && s.activeChat ? { ...s.activeChat, title } : s.activeChat,
+          }));
+        },
+        onMemory: ({ messageId, memory }) => {
+          set((s) => ({
+            messages: s.messages.map((m) =>
+              m.id === messageId ? { ...m, stats: { ...(m.stats || {}), memory } } : m,
+            ),
           }));
         },
         onDone: (done) => {

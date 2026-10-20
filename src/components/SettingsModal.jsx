@@ -17,6 +17,7 @@ import {
   MonitorSmartphone,
   Loader2,
   Fingerprint,
+  Brain,
   ShieldCheck,
   ShieldOff,
   Lock,
@@ -32,10 +33,12 @@ import { Modal, Section, Toggle, Segmented, Stat } from './ui.jsx'
 import { CANCELLED } from '../services/biometric.js'
 import CapabilityBadges from './CapabilityBadges.jsx'
 import Markdown from './Markdown.jsx'
+import MemoryTab from './MemoryTab.jsx'
 
 const TABS = [
   { id: 'general', label: 'Genel', icon: SlidersHorizontal },
   { id: 'appearance', label: 'Görünüm', icon: Palette },
+  { id: 'memory', label: 'Bellek', icon: Brain },
   { id: 'ollama', label: 'Ollama', icon: HardDrive },
   { id: 'security', label: 'Güvenlik', icon: ShieldCheck },
   { id: 'keys', label: 'API Anahtarları', icon: KeyRound },
@@ -77,6 +80,7 @@ export default function SettingsModal() {
         <div key={tab} className="p-6 animate-fade-in">
           {tab === 'general' && <GeneralTab />}
           {tab === 'appearance' && <AppearanceTab />}
+          {tab === 'memory' && <MemoryTab />}
           {tab === 'ollama' && <OllamaTab />}
           {tab === 'security' && <SecurityTab />}
           {tab === 'keys' && <KeysTab />}

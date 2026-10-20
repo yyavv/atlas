@@ -132,6 +132,9 @@ function dispatch(frame, handlers, state) {
     case "title":
       handlers.onTitle?.(parsed.title);
       break;
+    case "memory":
+      handlers.onMemory?.(parsed);
+      break;
     case "done":
       state.finished = true;
       handlers.onDone?.(parsed);

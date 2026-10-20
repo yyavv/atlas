@@ -153,6 +153,15 @@ export const api = {
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
 
   // knowledge base
+  // long-term memory
+  listMemories: () => request("/memories"),
+  addMemory: (content) => request("/memories", { method: "POST", body: JSON.stringify({ content }) }),
+  updateMemory: (id, content) =>
+    request(`/memories/${id}`, { method: "PATCH", body: JSON.stringify({ content }) }),
+  deleteMemory: (id) => request(`/memories/${id}`, { method: "DELETE" }),
+  clearMemories: () => request("/memories", { method: "DELETE" }),
+  undoMemory: (messageId) => request(`/memories/undo/${messageId}`, { method: "POST" }),
+
   listCollections: () => request("/collections"),
   createCollection: (data) =>
     request("/collections", { method: "POST", body: JSON.stringify(data) }),

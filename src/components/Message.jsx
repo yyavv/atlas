@@ -18,6 +18,7 @@ import Markdown from './Markdown.jsx'
 import ThinkingBlock from './ThinkingBlock.jsx'
 import Attachments from './Attachments.jsx'
 import Sources from './Sources.jsx'
+import MemoryNote from './MemoryNote.jsx'
 import SummaryDivider from './SummaryDivider.jsx'
 import Logo from './Logo.jsx'
 import { formatCost, formatTokens, formatDuration } from '../utils/format.js'
@@ -196,6 +197,8 @@ function AssistantMessage({ message, isLast }) {
               )}
             </div>
           ))}
+
+        {message.stats?.memory && !isStreaming && <MemoryNote messageId={message.id} memory={message.stats.memory} />}
 
         {/* Metadata + actions */}
         {!isStreaming && (

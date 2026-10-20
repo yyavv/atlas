@@ -165,6 +165,10 @@ their output are handled too.
 - ✅ Conversation compaction: older messages are condensed into a summary
   written by the model (manually from the context ring, or automatically at
   80% of the context) — messages stay visible and it can be undone
+- ✅ Long-term memory: short facts about you shared with every chat — say
+  "bunu hatırla" / "bunu unut", or let the model pick up lasting facts
+  (strictly; capped at 100). Each change shows under the answer with undo;
+  manage, edit or switch it off in Settings → Memory
 - ✅ Conversation branching: edits and regenerations keep the old version,
   switch with ‹ 1/2 ›
 - ✅ Streaming responses with stop (Esc), edit & resend, regenerate, delete
@@ -174,7 +178,7 @@ their output are handled too.
 - ✅ Export a chat as Markdown or JSON
 - ✅ Dark / light / system theme, accent colors, chat width, interface size,
   message font size / typeface / line spacing
-- ✅ Optional password: encrypted database, lock screen, auto-lock
+- ✅ Optional password: encrypted database, lock screen, auto-lock, Touch ID unlock (macOS app)
 - ✅ Keyboard shortcuts (see Settings → Shortcuts)
 - ✅ Usage stats per model; cloud cost estimation
 
@@ -188,7 +192,12 @@ attachments, settings, API keys) is then encrypted at rest with SQLCipher
 same password) via `better-sqlite3-multiple-ciphers`.
 
 - The server starts **locked**; nothing is decrypted until the app unlocks it.
-- The password is never stored. **If you forget it, the data can't be recovered.**
+- The password is never stored by Atlas itself. **If you forget it, the data can't be recovered.**
+- **Touch ID** (macOS app, opt-in in Settings → Security): the password is kept
+  in the login Keychain and only handed to the app after Touch ID / Apple Watch /
+  Mac-password confirmation. Since the app is ad-hoc signed, the Keychain item
+  isn't biometry-bound by the OS — the check happens in the app. After a rebuild
+  macOS may ask once to allow Keychain access ("Always Allow").
 - Unlocking issues an in-memory session token that every API call must send;
   locking (⌘/Ctrl+L, the sidebar lock, or auto-lock after idle) closes the
   database and drops all sessions.

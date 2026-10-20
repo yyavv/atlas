@@ -1,3 +1,5 @@
+mod biometric;
+
 use std::process::Child;
 use std::sync::Mutex;
 use tauri::Manager;
@@ -49,6 +51,13 @@ fn spawn_server(_app: &tauri::AppHandle) -> std::io::Result<Child> {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(ServerProcess(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            biometric::biometric_status,
+            biometric::biometric_enable,
+            biometric::biometric_update,
+            biometric::biometric_unlock,
+            biometric::biometric_disable,
+        ])
         .setup(|_app| {
             // In development `npm run start` (beforeDevCommand) runs the server.
             #[cfg(not(debug_assertions))]

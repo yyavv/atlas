@@ -16,6 +16,7 @@ import {
   Moon,
   MonitorSmartphone,
   Loader2,
+  Fingerprint,
   ShieldCheck,
   ShieldOff,
   Lock,
@@ -28,6 +29,7 @@ import { api } from '../services/api.js'
 import { formatCost, formatTokens, formatBytes, formatRelativeTime } from '../utils/format.js'
 import { SHORTCUTS } from '../hooks/useShortcuts.js'
 import { Modal, Section, Toggle, Segmented, Stat } from './ui.jsx'
+import { CANCELLED } from '../services/biometric.js'
 import CapabilityBadges from './CapabilityBadges.jsx'
 import Markdown from './Markdown.jsx'
 
@@ -421,6 +423,8 @@ function SecurityTab() {
 
       <PasswordForm passwordSet={auth.passwordSet} />
 
+      {auth.passwordSet && <BiometricSection />}
+
       {auth.passwordSet && (
         <>
           <Section title="Otomatik kilit" desc="Bu süre boyunca işlem yapılmazsa uygulama kilitlenir.">
@@ -441,6 +445,82 @@ function SecurityTab() {
           </button>
         </>
       )}
+    </div>
+  )
+}
+
+function BiometricSection() {
+  const bio = useStore((s) => s.biometric)
+  const enableBiometric = useStore((s) => s.enableBiometric)
+  const disableBiometric = useStore((s) => s.disableBiometric)
+  const toast = useStore((s) => s.toast)
+  const [asking, setAsking] = useState(false)
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+
+  if (!bio.available) return null
+  const name = bio.touchId ? 'Touch ID' : 'Mac ile doğrulama'
+
+  const onToggle = async (on) => {
+    setError(null)
+    if (on) return setAsking(true)
+    await disableBiometric()
+    toast(`${name} kapatıldı`)
+  }
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!password || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await enableBiometric(password)
+      setAsking(false)
+      setPassword('')
+      toast(`${name} açıldı — artık kilidi parmak izinizle açabilirsiniz`)
+    } catch (err) {
+      if (err !== CANCELLED) setError(err.code === 'WRONG_PASSWORD' ? 'Şifre yanlış.' : String(err.message || err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-border bg-surface-2 p-3">
+      <Toggle
+        checked={bio.enabled || asking}
+        onChange={onToggle}
+        label={
+          <span className="flex items-center gap-1.5">
+            <Fingerprint size={15} className="text-accent" /> {name} ile kilit aç
+          </span>
+        }
+        desc="Şifre macOS Anahtar Zinciri’nde saklanır; yalnızca parmak izi (ya da Mac şifreniz) doğrulanınca kullanılır."
+      />
+      {asking && !bio.enabled && (
+        <form onSubmit={submit} className="mt-3 flex gap-2 animate-fade-in">
+          <input
+            autoFocus
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value)
+              setError(null)
+            }}
+            placeholder="Mevcut şifre"
+            className={`input flex-1 ${error ? 'border-red-500/60' : ''}`}
+          />
+          <button type="submit" disabled={!password || busy} className="btn-accent px-3">
+            {busy ? <Loader2 size={14} className="animate-spin" /> : 'Etkinleştir'}
+          </button>
+          <button type="button" className="btn-ghost px-3" onClick={() => setAsking(false)}>
+            Vazgeç
+          </button>
+        </form>
+      )}
+      {error && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import {
   setAuthLostHandler,
 } from "../services/api.js";
 import { streamChat } from "../services/stream.js";
+import * as biometric from "../services/biometric.js";
 import { readFiles } from "../utils/files.js";
 import { contextUsage, AUTO_COMPACT_AT } from "../utils/context.js";
 import {
@@ -110,6 +111,8 @@ export const useStore = create((set, get) => ({
   modelIsFallback: false, // selectedModel is a stand-in while savedModel is unavailable
   settings: { ...DEFAULT_SETTINGS, ...readLocal("atlas.appearance", {}) },
   auth: { passwordSet: false, locked: false, dbPath: "" },
+  // Touch ID unlock (macOS app only) — see services/biometric.js
+  biometric: { available: false, touchId: false, enabled: false },
   modelPrefs: {}, // model key -> { think, options: {…}, keepAlive, system }
   draftAttachments: [],
   draftChatSystem: "", // system prompt for a chat that doesn't exist yet
@@ -136,6 +139,7 @@ export const useStore = create((set, get) => ({
       await waitForLocalServer({ retries: 20, delayMs: 250 });
       const status = await api.authStatus();
       set({ auth: status });
+      await get().refreshBiometric();
       if (status.locked) return;
       await get()._loadData();
     } catch (err) {
@@ -183,6 +187,34 @@ export const useStore = create((set, get) => ({
     await get()._loadData();
   },
 
+  /** Touch ID → password from the Keychain → normal unlock. */
+  async unlockWithBiometric() {
+    const password = await biometric.unlockWithBiometric();
+    try {
+      await get().unlock(password);
+    } catch (err) {
+      // The stored password went stale (changed from another install?) — forget it.
+      if (err.code === "WRONG_PASSWORD") await get().disableBiometric();
+      throw err;
+    }
+  },
+
+  async refreshBiometric() {
+    set({ biometric: await biometric.biometricStatus() });
+  },
+
+  /** Verifies `password` with the server, then confirms with Touch ID and stores it. */
+  async enableBiometric(password) {
+    await api.unlock(password); // throws WRONG_PASSWORD
+    await biometric.enableBiometric(password);
+    await get().refreshBiometric();
+  },
+
+  async disableBiometric() {
+    await biometric.disableBiometric().catch(() => {});
+    await get().refreshBiometric();
+  },
+
   async lock() {
     if (!get().auth.passwordSet) return;
     if (get().streaming) get().stop();
@@ -219,6 +251,11 @@ export const useStore = create((set, get) => ({
     const result = await api.setPassword(current, next);
     setAuthToken(result.token);
     set((s) => ({ auth: { ...s.auth, passwordSet: result.passwordSet, locked: false } }));
+    // Keep Touch ID in step: follow a changed password, forget a removed one.
+    if (get().biometric.enabled) {
+      if (next) await biometric.updateBiometric(next).catch(() => {});
+      else await get().disableBiometric();
+    }
   },
 
   /* ---------------------------- catalog ---------------------------- */

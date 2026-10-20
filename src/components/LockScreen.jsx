@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { Eye, EyeOff, Loader2, Lock } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Eye, EyeOff, Fingerprint, Loader2, Lock } from 'lucide-react'
 import { useStore } from '../store/useStore.js'
+import { CANCELLED } from '../services/biometric.js'
 import Logo from './Logo.jsx'
 
 export default function LockScreen() {
@@ -10,6 +11,35 @@ export default function LockScreen() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [attempt, setAttempt] = useState(0)
+  const bio = useStore((s) => s.biometric)
+  const unlockWithBiometric = useStore((s) => s.unlockWithBiometric)
+  const prompted = useRef(false)
+
+  const tryBiometric = useCallback(async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await unlockWithBiometric()
+    } catch (err) {
+      if (err !== CANCELLED) setError(err.code === 'WRONG_PASSWORD' ? 'Kayıtlı şifre artık geçerli değil — şifrenizi girin.' : String(err.message || err))
+      setBusy(false)
+    }
+  }, [busy, unlockWithBiometric])
+
+  // Ask for Touch ID right away — or when the window next gets focus, so the
+  // prompt doesn't pop up while nobody's looking (e.g. after an auto-lock).
+  useEffect(() => {
+    if (!bio.enabled || prompted.current) return
+    const go = () => {
+      if (prompted.current) return
+      prompted.current = true
+      tryBiometric()
+    }
+    if (document.hasFocus()) go()
+    else window.addEventListener('focus', go, { once: true })
+    return () => window.removeEventListener('focus', go)
+  }, [bio.enabled, tryBiometric])
 
   const submit = async (e) => {
     e.preventDefault()
@@ -36,7 +66,11 @@ export default function LockScreen() {
         <h1 className="flex items-center justify-center gap-2 text-lg font-semibold text-content-primary">
           <Lock size={16} className="text-content-tertiary" /> Atlas kilitli
         </h1>
-        <p className="mt-1 text-sm text-content-tertiary">Devam etmek için şifrenizi girin.</p>
+        <p className="mt-1 text-sm text-content-tertiary">
+          {bio.enabled
+            ? `Devam etmek için ${bio.touchId ? 'parmak izinizi kullanın' : 'Mac’inizle doğrulayın'} ya da şifrenizi girin.`
+            : 'Devam etmek için şifrenizi girin.'}
+        </p>
 
         <div
           key={attempt}
@@ -71,6 +105,18 @@ export default function LockScreen() {
         <button type="submit" disabled={!password || busy} className="btn-accent mt-4 w-full py-2.5">
           {busy ? <Loader2 size={16} className="animate-spin" /> : 'Kilidi aç'}
         </button>
+
+        {bio.enabled && (
+          <button
+            type="button"
+            onClick={tryBiometric}
+            disabled={busy}
+            className="btn-ghost mt-2 w-full gap-2 border border-border py-2.5"
+          >
+            <Fingerprint size={17} className="text-accent" />
+            {bio.touchId ? 'Touch ID ile aç' : 'Mac ile doğrula'}
+          </button>
+        )}
 
         <p className="mt-6 text-[0.6875rem] leading-relaxed text-content-tertiary">
           Sohbetleriniz bu şifreyle şifrelenmiştir (AES-256). Şifreyi unutursanız veriler kurtarılamaz.

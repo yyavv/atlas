@@ -499,3 +499,44 @@ export const Chunks = {
       .all(collectionId)
   },
 }
+
+/* ---------------------------- Memories ---------------------------- */
+
+export const Memories = {
+  list() {
+    return getDb().prepare(`SELECT * FROM memories ORDER BY created_at ASC`).all()
+  },
+
+  get(id) {
+    return getDb().prepare(`SELECT * FROM memories WHERE id = ?`).get(id)
+  },
+
+  count() {
+    return getDb().prepare(`SELECT COUNT(*) AS n FROM memories`).get().n
+  },
+
+  create({ content, source = 'user', chatId = null }) {
+    const id = nanoid()
+    const ts = now()
+    getDb()
+      .prepare(
+        `INSERT INTO memories (id, content, source, chat_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, content, source, chatId, ts, ts)
+    return this.get(id)
+  },
+
+  update(id, { content }) {
+    getDb().prepare(`UPDATE memories SET content = ?, updated_at = ? WHERE id = ?`).run(content, now(), id)
+    return this.get(id)
+  },
+
+  remove(id) {
+    return getDb().prepare(`DELETE FROM memories WHERE id = ?`).run(id).changes > 0
+  },
+
+  clear() {
+    getDb().prepare(`DELETE FROM memories`).run()
+  },
+}

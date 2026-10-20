@@ -10,6 +10,7 @@ import { chatOnce } from "../providers/ollamaClient.js";
 import { searchCollection, buildContext } from "../documents/search.js";
 import { sanitizeOptions } from "../chat/options.js";
 import { conversationFor, summaryContext } from "../chat/compact.js";
+import { memoryContext, rememberFrom } from "../chat/memory.js";
 
 const router = Router();
 
@@ -285,7 +286,7 @@ function classifyProviderError(err, provider, model, debug = null) {
  * Edits and regenerations never delete anything: they add a sibling in the
  * conversation tree and make the new branch active.
  *
- * Events: meta, sources, notice, thinking, delta, usage, done, title, error.
+ * Events: meta, sources, notice, thinking, delta, usage, done, title, memory, error.
  */
 router.post("/stream", async (req, res) => {
   const {
@@ -416,7 +417,11 @@ router.post("/stream", async (req, res) => {
   // Chat linked to a knowledge-base collection → retrieve relevant excerpts
   // and hand them to the model along with the system prompt.
   let systemPrompt =
-    [typeof system === "string" ? system.trim() : "", compacted ? summaryContext(compacted) : ""]
+    [
+      typeof system === "string" ? system.trim() : "",
+      memoryContext(),
+      compacted ? summaryContext(compacted) : "",
+    ]
       .filter(Boolean)
       .join("\n\n") || undefined;
   let sources = null;
@@ -516,6 +521,26 @@ router.post("/stream", async (req, res) => {
         } catch {
           /* keep the quick title */
         }
+      }
+    }
+
+    // Long-term memory: anything in the user's message worth keeping?
+    if (userMessage?.content && acc.trim() && !controller.signal.aborted) {
+      try {
+        const memory = await rememberFrom({
+          model,
+          chatId,
+          userText: userMessage.content,
+          answer: acc,
+          options,
+          keepAlive: keepAliveValue,
+        });
+        if (memory) {
+          Messages.update(assistant.id, { stats: { ...(stats || {}), memory } });
+          sse(res, "memory", { messageId: assistant.id, memory });
+        }
+      } catch (err) {
+        console.warn("[memory]", err.message);
       }
     }
   } catch (err) {

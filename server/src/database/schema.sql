@@ -99,3 +99,14 @@ CREATE TABLE IF NOT EXISTS chunks (
   embedding   BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id);
+
+-- Long-term memory: short facts about the user that every chat gets to see.
+-- source: 'user' (asked to remember / added by hand) | 'auto' (picked up by the model)
+CREATE TABLE IF NOT EXISTS memories (
+  id          TEXT PRIMARY KEY,
+  content     TEXT NOT NULL,
+  source      TEXT NOT NULL DEFAULT 'user',
+  chat_id     TEXT,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);

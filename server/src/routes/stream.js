@@ -8,6 +8,8 @@ import {
 } from "../providers/models.js";
 import { chatOnce } from "../providers/ollamaClient.js";
 import { searchCollection, buildContext } from "../documents/search.js";
+import { sanitizeOptions } from "../chat/options.js";
+import { conversationFor, summaryContext } from "../chat/compact.js";
 
 const router = Router();
 
@@ -24,37 +26,6 @@ function deriveTitle(text) {
 }
 
 /* ------------------------- request sanitising ------------------------- */
-
-// Sampling options forwarded to the model. Anything else is dropped.
-const NUMERIC_OPTIONS = [
-  "temperature",
-  "top_p",
-  "top_k",
-  "min_p",
-  "num_ctx",
-  "num_predict",
-  "repeat_penalty",
-  "repeat_last_n",
-  "presence_penalty",
-  "frequency_penalty",
-  "seed",
-];
-
-function sanitizeOptions(raw) {
-  const out = {};
-  if (!raw || typeof raw !== "object") return out;
-  for (const key of NUMERIC_OPTIONS) {
-    const v = raw[key];
-    if (v === "" || v === null || v === undefined) continue;
-    const n = Number(v);
-    if (Number.isFinite(n)) out[key] = n;
-  }
-  if (Array.isArray(raw.stop)) {
-    const stop = raw.stop.map(String).filter(Boolean);
-    if (stop.length) out.stop = stop;
-  }
-  return out;
-}
 
 // Only send `think` to models that support it — Ollama rejects it otherwise.
 function resolveThink(model, think) {
@@ -421,10 +392,11 @@ router.post("/stream", async (req, res) => {
     if (!res.writableEnded) controller.abort();
   });
 
-  // The branch leading to this answer. Failed/empty answers are skipped —
-  // models reject empty assistant turns.
-  const history = Messages.pathTo(chatId, answerParentId).filter(
-    (m) => !(m.role === "assistant" && !m.content?.trim()),
+  // The branch leading to this answer, as the model should see it: after a
+  // compaction, a summary plus the messages it doesn't cover. Failed/empty
+  // answers are skipped — models reject empty assistant turns.
+  const { summary: compacted, messages: history } = conversationFor(
+    Messages.pathTo(chatId, answerParentId),
   );
   const requestDebug = {
     model: model.id,
@@ -443,7 +415,10 @@ router.post("/stream", async (req, res) => {
 
   // Chat linked to a knowledge-base collection → retrieve relevant excerpts
   // and hand them to the model along with the system prompt.
-  let systemPrompt = typeof system === "string" && system.trim() ? system : undefined;
+  let systemPrompt =
+    [typeof system === "string" ? system.trim() : "", compacted ? summaryContext(compacted) : ""]
+      .filter(Boolean)
+      .join("\n\n") || undefined;
   let sources = null;
   if (chat.collection_id) {
     try {

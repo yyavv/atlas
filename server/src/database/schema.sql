@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS messages (
   chat_id       TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   parent_id     TEXT,  -- previous message in the conversation tree (NULL = first)
   role          TEXT NOT NULL CHECK (role IN ('system','user','assistant')),
+  kind          TEXT,  -- 'summary' for a compaction node (role = 'system')
   content       TEXT NOT NULL DEFAULT '',
   thinking      TEXT,
   attachments   TEXT,  -- JSON: [{ type: 'image'|'text', name, mime, data|content }]

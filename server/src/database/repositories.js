@@ -117,6 +117,7 @@ export const Messages = {
   create({
     chatId,
     role,
+    kind = null,
     content = '',
     thinking = null,
     attachments = null,
@@ -127,22 +128,24 @@ export const Messages = {
     outputTokens = 0,
     cost = 0,
     error = null,
+    stats = null,
   }) {
     const id = nanoid()
     const ts = now()
     getDb()
       .prepare(
         `INSERT INTO messages
-           (id, chat_id, parent_id, role, content, thinking, attachments, provider, model,
-            input_tokens, output_tokens, cost, error, created_at)
-         VALUES (@id, @chatId, @parentId, @role, @content, @thinking, @attachments, @provider, @model,
-                 @inputTokens, @outputTokens, @cost, @error, @ts)`
+           (id, chat_id, parent_id, role, kind, content, thinking, attachments, provider, model,
+            input_tokens, output_tokens, cost, error, stats, created_at)
+         VALUES (@id, @chatId, @parentId, @role, @kind, @content, @thinking, @attachments, @provider, @model,
+                 @inputTokens, @outputTokens, @cost, @error, @stats, @ts)`
       )
       .run({
         id,
         chatId,
         parentId,
         role,
+        kind,
         content,
         thinking,
         attachments: attachments?.length ? JSON.stringify(attachments) : null,
@@ -152,6 +155,7 @@ export const Messages = {
         outputTokens,
         cost,
         error,
+        stats: stats ? JSON.stringify(stats) : null,
         ts,
       })
     Chats.touch(chatId)
@@ -239,6 +243,17 @@ export const Messages = {
       if (!kids?.length) return id
       id = kids[kids.length - 1].id
     }
+  },
+
+  /** Remove one node but keep its replies, re-attached to its parent. */
+  removeNode(id) {
+    const msg = this.get(id)
+    if (!msg) return
+    const db = getDb()
+    db.transaction(() => {
+      db.prepare(`UPDATE messages SET parent_id = ? WHERE parent_id = ?`).run(msg.parent_id, id)
+      db.prepare(`DELETE FROM messages WHERE id = ?`).run(id)
+    })()
   },
 
   /** Delete a message and every reply that branches off it. */

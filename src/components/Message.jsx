@@ -18,11 +18,13 @@ import Markdown from './Markdown.jsx'
 import ThinkingBlock from './ThinkingBlock.jsx'
 import Attachments from './Attachments.jsx'
 import Sources from './Sources.jsx'
+import SummaryDivider from './SummaryDivider.jsx'
 import Logo from './Logo.jsx'
 import { formatCost, formatTokens, formatDuration } from '../utils/format.js'
 import { findModel, keyOf } from '../utils/models.js'
 
 export default function Message({ message, isLast }) {
+  if (message.kind === 'summary') return <SummaryDivider message={message} />
   const isUser = message.role === 'user'
   return isUser ? <UserMessage message={message} /> : <AssistantMessage message={message} isLast={isLast} />
 }

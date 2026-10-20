@@ -7,6 +7,7 @@ export default function MessageList() {
   const messages = useStore((s) => s.messages)
   const streaming = useStore((s) => s.streaming)
   const activeChatId = useStore((s) => s.activeChatId)
+  const compacting = useStore((s) => s.compacting)
   const bottomRef = useRef(null)
   const containerRef = useRef(null)
   const stickToBottom = useRef(true)
@@ -25,7 +26,7 @@ export default function MessageList() {
     if (stickToBottom.current) {
       bottomRef.current?.scrollIntoView({ behavior: streaming ? 'auto' : 'smooth' })
     }
-  }, [messages, streaming])
+  }, [messages, streaming, compacting])
 
   // Jump to bottom instantly when switching chats.
   useEffect(() => {
@@ -45,6 +46,16 @@ export default function MessageList() {
           {messages.map((m, i) => (
             <Message key={m.id} message={m} isLast={i === messages.length - 1} />
           ))}
+          {compacting && (
+            <div className="my-8 flex items-center justify-center gap-2.5 text-sm text-content-tertiary animate-rise-in">
+              <span className="typing-dots">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span className="shimmer-text">Sohbet özetleniyor…</span>
+            </div>
+          )}
           <div ref={bottomRef} className="h-2" />
         </div>
       </div>

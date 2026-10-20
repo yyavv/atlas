@@ -167,6 +167,14 @@ function GeneralTab() {
           </div>
           <div className="py-2">
             <Toggle
+              checked={settings.autoCompact}
+              onChange={(v) => updateSetting('autoCompact', v)}
+              label="Sohbeti otomatik sıkıştır"
+              desc="Yerel modelde bağlam %80'e ulaşınca eski mesajlar özetlenir; mesajlar silinmez."
+            />
+          </div>
+          <div className="py-2">
+            <Toggle
               checked={settings.expandThinking}
               onChange={(v) => updateSetting('expandThinking', v)}
               label="Düşünce sürecini açık göster"

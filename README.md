@@ -162,6 +162,9 @@ their output are handled too.
   with an Ollama embedding model; link a chat to a collection and answers
   cite the excerpts they used ([1], [2] + a sources list with pages)
 - ✅ PDF attachments (text extracted per page)
+- ✅ Conversation compaction: older messages are condensed into a summary
+  written by the model (manually from the context ring, or automatically at
+  80% of the context) — messages stay visible and it can be undone
 - ✅ Conversation branching: edits and regenerations keep the old version,
   switch with ‹ 1/2 ›
 - ✅ Streaming responses with stop (Esc), edit & resend, regenerate, delete

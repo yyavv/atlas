@@ -7,6 +7,7 @@ import {
 } from "../services/api.js";
 import { streamChat } from "../services/stream.js";
 import { readFiles } from "../utils/files.js";
+import { contextUsage, AUTO_COMPACT_AT } from "../utils/context.js";
 import {
   findModel,
   keyOf,
@@ -35,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   keepAlive: "", // Ollama keep_alive default ("" = Ollama's own default)
   ollamaUrl: "",
   autoLockMinutes: 0, // 0 = never (only when a password is set)
+  autoCompact: true, // summarise older messages when the context is ~80% full
 };
 
 // Appearance is mirrored to localStorage so the lock screen (shown before the
@@ -116,6 +118,7 @@ export const useStore = create((set, get) => ({
   libraryOpen: false,
   searchQuery: "",
   streaming: false,
+  compacting: false,
   abortFn: null,
   settingsOpen: false,
   settingsTab: "general",
@@ -404,6 +407,48 @@ export const useStore = create((set, get) => ({
     } catch (err) {
       get().toast(`Silinemedi: ${err.message}`, "error");
     }
+  },
+
+  /* -------------------------- compaction ------------------------- */
+  /** Context usage of the active branch for the selected model (or null). */
+  contextUsage() {
+    const { messages, catalog, selectedModel } = get();
+    return contextUsage(messages, get().currentModel(), get().prefsFor(selectedModel), catalog.running);
+  },
+
+  /** Summarise the older part of the chat so it fits the model's context. */
+  async compact({ auto = false } = {}) {
+    const { activeChatId, streaming, compacting } = get();
+    if (!activeChatId || streaming || compacting) return false;
+    const params = get()._requestParams();
+    set({ compacting: true });
+    try {
+      const { summary, messages } = await api.compactChat(activeChatId, {
+        model: params.model,
+        options: params.options,
+        keepAlive: params.keepAlive,
+      });
+      if (get().activeChatId === activeChatId) set({ messages });
+      const { beforeTokens, afterTokens } = summary.stats || {};
+      const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+      get().toast(
+        `${auto ? "Bağlam dolmak üzereydi — sohbet" : "Sohbet"} özetlendi (${k(beforeTokens)} → ~${k(afterTokens)} token)`,
+      );
+      return true;
+    } catch (err) {
+      get().toast(`Sıkıştırılamadı: ${err.message}`, "error");
+      return false;
+    } finally {
+      set({ compacting: false });
+    }
+  },
+
+  async uncompact(summaryId) {
+    const { activeChatId, streaming } = get();
+    if (!activeChatId || streaming) return;
+    const { messages } = await api.uncompactChat(activeChatId, summaryId);
+    if (get().activeChatId === activeChatId) set({ messages });
+    get().toast("Özet kaldırıldı — model yine tüm geçmişi görecek");
   },
 
   /** Show a sibling version of a message (‹ 1/2 ›) and the branch under it. */
@@ -732,7 +777,7 @@ export const useStore = create((set, get) => ({
   async send(content) {
     const text = (content || "").trim();
     const attachments = get().draftAttachments;
-    if ((!text && attachments.length === 0) || get().streaming) return false;
+    if ((!text && attachments.length === 0) || get().streaming || get().compacting) return false;
 
     const model = get().currentModel();
     if (!model) {
@@ -746,6 +791,13 @@ export const useStore = create((set, get) => ({
     if (attachments.some((a) => a.type === "image") && !supports(model, "vision")) {
       get().toast(`${model.label} görselleri desteklemiyor.`, "error");
       return false;
+    }
+
+    // Context nearly full → condense older messages before this one goes out,
+    // instead of letting Ollama silently drop the start of the conversation.
+    if (get().activeChatId && get().settings.autoCompact && model.local) {
+      const usage = get().contextUsage();
+      if (usage && usage.pct >= AUTO_COMPACT_AT) await get().compact({ auto: true });
     }
 
     let chatId = get().activeChatId;

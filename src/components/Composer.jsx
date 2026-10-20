@@ -4,11 +4,11 @@ import { useStore } from '../store/useStore.js'
 import { useAutoResize } from '../hooks/useAutoResize.js'
 import { ALT } from '../hooks/useShortcuts.js'
 import { supports, effectiveThink, THINK_LEVEL_LABELS } from '../utils/models.js'
-import { formatTokens } from '../utils/format.js'
 import ModelSelector from './ModelSelector.jsx'
 import ModelParams from './ModelParams.jsx'
 import CollectionPicker from './CollectionPicker.jsx'
 import MemoryIndicator from './MemoryIndicator.jsx'
+import ContextMeter from './ContextMeter.jsx'
 import Attachments from './Attachments.jsx'
 
 const EMPTY = {}
@@ -18,6 +18,7 @@ export default function Composer() {
   const send = useStore((s) => s.send)
   const stop = useStore((s) => s.stop)
   const streaming = useStore((s) => s.streaming)
+  const compacting = useStore((s) => s.compacting)
   const keys = useStore((s) => s.catalog.keys)
   const model = useStore((s) => s.currentModel())
   const prefs = useStore((s) => s.modelPrefs[s.selectedModel]) || EMPTY
@@ -30,7 +31,7 @@ export default function Composer() {
   const fileRef = useRef(null)
 
   const needsKey = model && !keys[model.provider]
-  const canSend = (value.trim() || attachments.length > 0) && !streaming
+  const canSend = (value.trim() || attachments.length > 0) && !streaming && !compacting
 
   const submit = async () => {
     if (!canSend) return
@@ -187,67 +188,5 @@ function ThinkToggle({ model, prefs }) {
       )}
       <span className="hidden text-xs md:inline">{supported ? label : 'Düşünme yok'}</span>
     </button>
-  )
-}
-
-/* ---------------------------- context meter --------------------------- */
-
-function ContextMeter({ model, prefs }) {
-  const messages = useStore((s) => s.messages)
-  const running = useStore((s) => s.catalog.running)
-  if (!model) return null
-
-  let last = null
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role === 'assistant' && (m.input_tokens || m.output_tokens)) {
-      last = m
-      break
-    }
-  }
-  if (!last) return null
-
-  const used = (last.input_tokens || 0) + (last.output_tokens || 0)
-  const limit =
-    prefs.options?.num_ctx ||
-    running.find((r) => r.name === model.id)?.contextLength ||
-    (model.local ? null : model.contextWindow)
-  if (!limit) return null
-
-  const pct = Math.min(1, used / limit)
-  const r = 7
-  const c = 2 * Math.PI * r
-  const color =
-    pct > 0.9 ? 'text-red-500' : pct > 0.75 ? 'text-amber-500' : 'text-content-tertiary'
-
-  return (
-    <div
-      className={`flex items-center gap-1.5 text-[0.6875rem] ${color}`}
-      title={
-        `Bağlam: ${used.toLocaleString('tr-TR')} / ${limit.toLocaleString('tr-TR')} token` +
-        (pct > 0.9
-          ? '\nBağlam dolmak üzere — eski mesajlar modele ulaşmayabilir. Parametrelerden num_ctx değerini artırın ya da yeni sohbet açın.'
-          : '')
-      }
-    >
-      <svg width="18" height="18" viewBox="0 0 18 18" className="-rotate-90">
-        <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-        <circle
-          cx="9"
-          cy="9"
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - pct)}
-          strokeLinecap="round"
-          className="transition-[stroke-dashoffset] duration-700 ease-out"
-        />
-      </svg>
-      <span className="hidden sm:inline">
-        {formatTokens(used)}/{formatTokens(limit)}
-      </span>
-    </div>
   )
 }

@@ -131,6 +131,13 @@ export const api = {
   updateChat: (id, data) =>
     request(`/chats/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteChat: (id) => request(`/chats/${id}`, { method: "DELETE" }),
+  compactChat: (chatId, data) =>
+    request(`/chats/${chatId}/compact`, { method: "POST", body: JSON.stringify(data) }),
+  uncompactChat: (chatId, summaryId) =>
+    request(`/chats/${chatId}/uncompact`, {
+      method: "POST",
+      body: JSON.stringify({ summaryId }),
+    }),
   switchBranch: (chatId, messageId) =>
     request(`/chats/${chatId}/branch`, {
       method: "POST",

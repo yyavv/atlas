@@ -59,9 +59,9 @@ export default function ChatPage() {
       {dragging && (
         <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-2xl border-2 border-dashed border-accent/60 bg-surface-0/80 backdrop-blur-sm animate-fade-in-fast">
           <div className="flex flex-col items-center gap-2 text-content-secondary">
-            <ImagePlus size={28} className="text-accent" />
+            <ImagePlus size={28} className="text-accent animate-bounce" />
             <span className="text-sm font-medium">Dosyaları buraya bırakın</span>
-            <span className="text-xs text-content-tertiary">Görseller ve metin/kod dosyaları</span>
+            <span className="text-xs text-content-tertiary">Görseller, PDF ve metin/kod dosyaları</span>
           </div>
         </div>
       )}

@@ -58,7 +58,7 @@ export default function ModelSelector() {
       </button>
 
       {open && (
-        <div className="popover absolute bottom-11 left-0 z-30 flex max-h-[min(32rem,70vh)] w-[22rem] flex-col overflow-hidden animate-fade-in">
+        <div className="popover absolute bottom-11 left-0 z-30 flex max-h-[min(32rem,70vh)] w-[22rem] flex-col overflow-hidden origin-bottom-left animate-pop-in">
           <div className="flex items-center gap-2 border-b border-border px-3">
             <Search size={14} className="shrink-0 text-content-tertiary" />
             <input

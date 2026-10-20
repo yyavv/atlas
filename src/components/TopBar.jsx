@@ -71,7 +71,7 @@ export default function TopBar() {
         onClick={() => updateSetting('theme', THEME_CYCLE[theme] || 'dark')}
         title={`${THEME_LABEL[theme]} — değiştirmek için tıklayın`}
       >
-        <ThemeIcon size={16} />
+        <ThemeIcon key={theme} size={16} className="animate-spin-in" />
       </button>
     </header>
   )
@@ -115,7 +115,7 @@ function ExportMenu({ title, messages, chat }) {
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="popover absolute right-0 top-10 z-20 w-56 overflow-hidden py-1 animate-fade-in-fast">
+          <div className="popover absolute right-0 top-10 z-20 w-56 overflow-hidden py-1 origin-top-right animate-pop-in">
             {actions.map(({ icon: Icon, label, run }) => (
               <button
                 key={label}

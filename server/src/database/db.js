@@ -15,7 +15,33 @@ const ADDED_COLUMNS = [
   ['messages', 'thinking', 'TEXT'],
   ['messages', 'attachments', 'TEXT'],
   ['messages', 'stats', 'TEXT'],
+  ['messages', 'parent_id', 'TEXT'],
+  ['chats', 'active_leaf_id', 'TEXT'],
+  ['chats', 'collection_id', 'TEXT'],
+  ['messages', 'sources', 'TEXT'],
+  ['messages', 'kind', 'TEXT'],
 ]
+
+// Before branching, each chat was a flat list. Link every message to the one
+// before it and show the last message, so old chats become a single branch.
+function backfillTree(conn) {
+  const chats = conn.prepare('SELECT id FROM chats').all()
+  const list = conn.prepare(
+    'SELECT id FROM messages WHERE chat_id = ? ORDER BY created_at ASC, rowid ASC',
+  )
+  const setParent = conn.prepare('UPDATE messages SET parent_id = ? WHERE id = ?')
+  const setLeaf = conn.prepare('UPDATE chats SET active_leaf_id = ? WHERE id = ?')
+  conn.transaction(() => {
+    for (const { id: chatId } of chats) {
+      let prev = null
+      for (const { id } of list.all(chatId)) {
+        if (prev) setParent.run(prev, id)
+        prev = id
+      }
+      if (prev) setLeaf.run(prev, chatId)
+    }
+  })()
+}
 
 const PLAIN_HEADER = 'SQLite format 3\u0000'
 
@@ -77,22 +103,31 @@ function connect(password) {
 }
 
 function migrate(conn) {
+  const added = []
   for (const [table, column, type] of ADDED_COLUMNS) {
     const cols = conn.prepare(`PRAGMA table_info(${table})`).all()
     if (!cols.some((c) => c.name === column)) {
       conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+      added.push(column)
     }
   }
+  if (added.includes('parent_id')) backfillTree(conn)
+  conn.exec('CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id)')
 }
 
 /** Open (and if needed create/migrate) the database. Throws if the password is wrong. */
 export function openDb(password = null) {
   if (db) return db
   const conn = connect(password)
-  conn.pragma('journal_mode = WAL')
-  conn.pragma('foreign_keys = ON')
-  conn.exec(fs.readFileSync(SCHEMA_PATH, 'utf-8'))
-  migrate(conn)
+  try {
+    conn.pragma('journal_mode = WAL')
+    conn.pragma('foreign_keys = ON')
+    conn.exec(fs.readFileSync(SCHEMA_PATH, 'utf-8'))
+    migrate(conn)
+  } catch (err) {
+    conn.close()
+    throw err
+  }
   db = conn
   return db
 }

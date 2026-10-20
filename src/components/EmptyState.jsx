@@ -31,8 +31,11 @@ export default function EmptyState() {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4">
       <div className="w-full max-w-chat -translate-y-4 text-center">
-        <Logo size={48} className="mx-auto mb-5" />
-        <h1 className="text-xl font-semibold tracking-tight text-content-primary">
+        <div className="relative mx-auto mb-5 h-12 w-12">
+          <div className="absolute inset-0 rounded-full bg-accent/40 blur-xl animate-halo" />
+          <Logo size={48} className="relative animate-float" />
+        </div>
+        <h1 className="text-xl font-semibold tracking-tight text-content-primary animate-rise-in">
           {greeting()}! Bugün ne yapalım?
         </h1>
         {model && (
@@ -73,14 +76,15 @@ export default function EmptyState() {
           />
         ) : (
           <div className="mx-auto mt-8 grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-2">
-            {SUGGESTIONS.map(({ icon: Icon, text }) => (
+            {SUGGESTIONS.map(({ icon: Icon, text }, i) => (
               <button
                 key={text}
+                style={{ animationDelay: `${120 + i * 60}ms` }}
                 disabled={streaming}
                 onClick={() => send(text)}
-                className="group flex items-center gap-3 rounded-xl border border-border bg-surface-1 px-4 py-3 text-left text-sm text-content-secondary transition-colors hover:border-border-strong hover:bg-surface-2 hover:text-content-primary"
+                className="group flex animate-rise-in items-center gap-3 rounded-xl border border-border bg-surface-1 px-4 py-3 text-left text-sm text-content-secondary transition-all duration-200 hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface-2 hover:text-content-primary hover:shadow-lg hover:shadow-black/10"
               >
-                <Icon size={16} className="shrink-0 text-content-tertiary transition-colors group-hover:text-accent" />
+                <Icon size={16} className="shrink-0 text-content-tertiary transition-all duration-200 group-hover:scale-110 group-hover:text-accent" />
                 {text}
               </button>
             ))}
@@ -93,7 +97,7 @@ export default function EmptyState() {
 
 function SetupCard({ title, lines, actions }) {
   return (
-    <div className="mx-auto mt-8 max-w-md rounded-xl border border-border bg-surface-1 p-5 text-left">
+    <div className="mx-auto mt-8 max-w-md animate-rise-in rounded-xl border border-border bg-surface-1 p-5 text-left">
       <div className="mb-2 flex items-center gap-2 text-sm font-medium text-content-primary">
         <Terminal size={15} className="text-accent" />
         {title}

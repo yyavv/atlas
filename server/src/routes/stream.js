@@ -7,6 +7,10 @@ import {
   defaultStaticModel,
 } from "../providers/models.js";
 import { chatOnce } from "../providers/ollamaClient.js";
+import { searchCollection, buildContext } from "../documents/search.js";
+import { sanitizeOptions } from "../chat/options.js";
+import { conversationFor, summaryContext } from "../chat/compact.js";
+import { memoryContext, rememberFrom } from "../chat/memory.js";
 
 const router = Router();
 
@@ -23,37 +27,6 @@ function deriveTitle(text) {
 }
 
 /* ------------------------- request sanitising ------------------------- */
-
-// Sampling options forwarded to the model. Anything else is dropped.
-const NUMERIC_OPTIONS = [
-  "temperature",
-  "top_p",
-  "top_k",
-  "min_p",
-  "num_ctx",
-  "num_predict",
-  "repeat_penalty",
-  "repeat_last_n",
-  "presence_penalty",
-  "frequency_penalty",
-  "seed",
-];
-
-function sanitizeOptions(raw) {
-  const out = {};
-  if (!raw || typeof raw !== "object") return out;
-  for (const key of NUMERIC_OPTIONS) {
-    const v = raw[key];
-    if (v === "" || v === null || v === undefined) continue;
-    const n = Number(v);
-    if (Number.isFinite(n)) out[key] = n;
-  }
-  if (Array.isArray(raw.stop)) {
-    const stop = raw.stop.map(String).filter(Boolean);
-    if (stop.length) out.stop = stop;
-  }
-  return out;
-}
 
 // Only send `think` to models that support it — Ollama rejects it otherwise.
 function resolveThink(model, think) {
@@ -81,6 +54,7 @@ function sanitizeAttachments(raw) {
           type: "text",
           name: String(a.name || "file.txt"),
           content: a.content,
+          ...(a.kind === "pdf" ? { kind: "pdf", pages: Number(a.pages) || null } : {}),
         };
       }
       return null;
@@ -128,6 +102,17 @@ async function generateTitle({ model, think, options, keepAlive, userText, answe
     timeoutMs: 45000,
   });
   return cleanTitle(raw);
+}
+
+/* ------------------------- knowledge base ------------------------- */
+
+// What to search the documents for: the latest user message, plus the one
+// before it when the latest is a short follow-up ("peki ya 2. madde?").
+function retrievalQuery(history) {
+  const users = history.filter((m) => m.role === "user" && m.content?.trim());
+  const last = users[users.length - 1]?.content || "";
+  const prev = users[users.length - 2]?.content;
+  return last.length < 60 && prev ? `${prev}\n${last}` : last;
 }
 
 /* ---------------------------- errors ---------------------------- */
@@ -294,10 +279,14 @@ function classifyProviderError(err, provider, model, debug = null) {
  *   options?: object,          // temperature, top_p, top_k, num_ctx, num_predict, …
  *   keepAlive?: string,        // Ollama keep_alive, e.g. "5m", "-1"
  *   mode?: 'send' | 'regenerate' | 'edit',
- *   editMessageId?: string,    // when mode === 'edit'
+ *   editMessageId?: string,        // edit: the user message being rewritten
+ *   regenerateMessageId?: string,  // regenerate: the answer to redo (default: last)
  * }
  *
- * Events: meta, thinking, delta, usage, done, title, error.
+ * Edits and regenerations never delete anything: they add a sibling in the
+ * conversation tree and make the new branch active.
+ *
+ * Events: meta, sources, notice, thinking, delta, usage, done, title, memory, error.
  */
 router.post("/stream", async (req, res) => {
   const {
@@ -311,6 +300,7 @@ router.post("/stream", async (req, res) => {
     keepAlive,
     mode = "send",
     editMessageId,
+    regenerateMessageId,
   } = req.body || {};
 
   const chat = Chats.get(chatId);
@@ -325,37 +315,38 @@ router.post("/stream", async (req, res) => {
       ? keepAlive.trim()
       : undefined;
 
-  // Resolve / mutate history depending on the requested mode.
+  // Work out where the new answer hangs in the conversation tree.
   let userMessage = null;
+  let answerParentId = null;
   try {
+    const path = Messages.path(chatId);
     if (mode === "edit" && editMessageId) {
       const target = Messages.get(editMessageId);
       // Keep the original attachments when an edit doesn't send new ones.
       const keptAttachments = rawAttachments ? attachments : target?.attachments;
-      if (target) {
-        Messages.removeFrom(chatId, target.created_at);
-      }
       userMessage = Messages.create({
         chatId,
+        parentId: target?.parent_id ?? null,
         role: "user",
         content: content ?? "",
         attachments: keptAttachments,
       });
     } else if (mode === "regenerate") {
-      // Drop trailing assistant message(s) so we re-answer the last user turn.
-      const history = Messages.listByChat(chatId);
-      for (let i = history.length - 1; i >= 0; i--) {
-        if (history[i].role === "assistant") Messages.remove(history[i].id);
-        else break;
-      }
+      const target =
+        (regenerateMessageId && Messages.get(regenerateMessageId)) ||
+        [...path].reverse().find((m) => m.role === "assistant");
+      // No answer to redo (e.g. it was deleted) → answer the last message.
+      answerParentId = target ? target.parent_id : path[path.length - 1]?.id ?? null;
     } else {
       userMessage = Messages.create({
         chatId,
+        parentId: path[path.length - 1]?.id ?? null,
         role: "user",
         content: content ?? "",
         attachments,
       });
     }
+    if (userMessage) answerParentId = userMessage.id;
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -372,14 +363,17 @@ router.post("/stream", async (req, res) => {
   });
   res.flushHeaders?.();
 
-  // Assistant placeholder we'll fill in as tokens arrive.
+  // Assistant placeholder we'll fill in as tokens arrive; it becomes the
+  // visible end of the conversation right away.
   const assistant = Messages.create({
     chatId,
+    parentId: answerParentId,
     role: "assistant",
     content: "",
     provider: model.provider,
     model: model.id,
   });
+  Chats.update(chatId, { active_leaf_id: assistant.id });
 
   sse(res, "meta", {
     userMessageId: userMessage?.id || null,
@@ -399,8 +393,11 @@ router.post("/stream", async (req, res) => {
     if (!res.writableEnded) controller.abort();
   });
 
-  const history = Messages.listByChat(chatId).filter(
-    (m) => m.id !== assistant.id,
+  // The branch leading to this answer, as the model should see it: after a
+  // compaction, a summary plus the messages it doesn't cover. Failed/empty
+  // answers are skipped — models reject empty assistant turns.
+  const { summary: compacted, messages: history } = conversationFor(
+    Messages.pathTo(chatId, answerParentId),
   );
   const requestDebug = {
     model: model.id,
@@ -417,11 +414,40 @@ router.post("/stream", async (req, res) => {
   let acc = "";
   let thinkingAcc = "";
 
+  // Chat linked to a knowledge-base collection → retrieve relevant excerpts
+  // and hand them to the model along with the system prompt.
+  let systemPrompt =
+    [
+      typeof system === "string" ? system.trim() : "",
+      memoryContext(),
+      compacted ? summaryContext(compacted) : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n") || undefined;
+  let sources = null;
+  if (chat.collection_id) {
+    try {
+      const found = await searchCollection(chat.collection_id, retrievalQuery(history));
+      sources = found.map((s) => ({ ...s, text: s.text.slice(0, 1200) }));
+      if (found.length) {
+        systemPrompt = [systemPrompt, buildContext(found)].filter(Boolean).join("\n\n");
+      }
+      sse(res, "sources", { sources });
+    } catch (err) {
+      const missing = err.status === 404 || /not found/i.test(err.message || "");
+      sse(res, "notice", {
+        message: missing
+          ? "Belge araması yapılamadı: koleksiyonun embedding modeli Ollama'da yüklü değil. Bilgi Bankası'ndan indirin."
+          : `Belge araması yapılamadı: ${err.message}`,
+      });
+    }
+  }
+
   try {
     const provider = createProvider(model.provider);
     const result = await provider.streamChat({
       model: model.id,
-      system: typeof system === "string" && system.trim() ? system : undefined,
+      system: systemPrompt,
       messages: history.map((m) => ({
         role: m.role,
         content: m.content,
@@ -450,6 +476,7 @@ router.post("/stream", async (req, res) => {
       outputTokens,
       cost,
       stats,
+      ...(sources ? { sources } : {}),
     });
     Usage.record({
       provider: model.provider,
@@ -496,6 +523,26 @@ router.post("/stream", async (req, res) => {
         }
       }
     }
+
+    // Long-term memory: anything in the user's message worth keeping?
+    if (userMessage?.content && acc.trim() && !controller.signal.aborted) {
+      try {
+        const memory = await rememberFrom({
+          model,
+          chatId,
+          userText: userMessage.content,
+          answer: acc,
+          options,
+          keepAlive: keepAliveValue,
+        });
+        if (memory) {
+          Messages.update(assistant.id, { stats: { ...(stats || {}), memory } });
+          sse(res, "memory", { messageId: assistant.id, memory });
+        }
+      } catch (err) {
+        console.warn("[memory]", err.message);
+      }
+    }
   } catch (err) {
     const aborted = controller.signal.aborted;
     const clientError = classifyProviderError(
@@ -509,6 +556,7 @@ router.post("/stream", async (req, res) => {
       content: acc,
       thinking: thinkingAcc || null,
       error: aborted ? "aborted" : clientError.message,
+      ...(sources ? { sources } : {}),
     });
     // Still give a stopped/failed first exchange a recognisable title.
     if ((chat.title === "New chat" || !chat.title) && userMessage?.content) {

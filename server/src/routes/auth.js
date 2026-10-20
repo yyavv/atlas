@@ -10,6 +10,7 @@ import {
   WrongPasswordError,
 } from '../database/db.js'
 import { issueToken, revokeAllTokens, hasValidToken } from '../security.js'
+import { invalidate as clearSearchCache } from '../documents/search.js'
 
 const router = Router()
 
@@ -42,6 +43,7 @@ router.post('/unlock', async (req, res, next) => {
 router.post('/lock', (req, res) => {
   if (isEncrypted()) {
     revokeAllTokens()
+    clearSearchCache() // decrypted document text/vectors held in memory
     closeDb()
   }
   res.status(204).end()

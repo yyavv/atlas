@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
   Lock,
+  Library,
 } from 'lucide-react'
 import { useStore } from '../store/useStore.js'
 import { groupChatsByDate } from '../utils/format.js'
@@ -29,6 +30,7 @@ export default function Sidebar() {
   const passwordSet = useStore((s) => s.auth.passwordSet)
   const lock = useStore((s) => s.lock)
   const streaming = useStore((s) => s.streaming)
+  const openLibrary = useStore((s) => s.openLibrary)
 
   const groups = groupChatsByDate(chats)
 
@@ -105,6 +107,10 @@ export default function Sidebar() {
 
       {/* Footer */}
       <div className="space-y-0.5 border-t border-border p-2">
+        <button onClick={openLibrary} className="btn-ghost w-full justify-start gap-2 px-3 py-2">
+          <Library size={16} />
+          Bilgi Bankası
+        </button>
         <OllamaStatus />
         <div className="flex gap-0.5">
           <button onClick={() => openSettings()} className="btn-ghost flex-1 justify-start gap-2 px-3 py-2">
@@ -213,6 +219,11 @@ function ChatRow({ chat, active, onSelect }) {
           : 'text-content-secondary hover:bg-surface-2 hover:text-content-primary'
       }`}
     >
+      <span
+        className={`absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-accent transition-transform duration-200 ${
+          active ? 'scale-y-100' : 'scale-y-0'
+        }`}
+      />
       <button
         onClick={onSelect}
         onDoubleClick={() => {
@@ -221,7 +232,10 @@ function ChatRow({ chat, active, onSelect }) {
         }}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
-        <span className="truncate">{chat.title === 'New chat' || !chat.title ? 'Yeni sohbet' : chat.title}</span>
+        {/* key → a new (e.g. model-written) title fades in */}
+        <span key={chat.title} className="truncate animate-fade-in">
+          {chat.title === 'New chat' || !chat.title ? 'Yeni sohbet' : chat.title}
+        </span>
       </button>
 
       <button
@@ -238,7 +252,7 @@ function ChatRow({ chat, active, onSelect }) {
       {menuOpen && (
         <>
           <div className="fixed inset-0 z-10" onClick={closeMenu} />
-          <div className="popover absolute right-1 top-9 z-20 w-44 overflow-hidden py-1 animate-fade-in-fast">
+          <div className="popover absolute right-1 top-9 z-20 w-44 overflow-hidden py-1 origin-top-right animate-pop-in">
             <MenuItem
               icon={chat.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               label={chat.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle'}

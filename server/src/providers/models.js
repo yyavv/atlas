@@ -54,6 +54,7 @@ export function parseModelKey(key = '') {
 export async function buildCatalog() {
   const status = { online: false, version: null, url: ollama.ollamaBaseUrl(), error: null }
   let local = []
+  let embedModels = []
   let running = []
   try {
     const [models, ver, ps] = await Promise.all([
@@ -61,7 +62,8 @@ export async function buildCatalog() {
       ollama.version().catch(() => null),
       ollama.runningModels().catch(() => []),
     ])
-    local = models
+    local = models.filter((m) => !ollama.isEmbeddingModel(m))
+    embedModels = models.filter(ollama.isEmbeddingModel).map((m) => ({ id: m.id, label: m.label, size: m.details.size }))
     running = ps
     status.online = true
     status.version = ver
@@ -70,7 +72,7 @@ export async function buildCatalog() {
   }
   const models = [...local, ...STATIC_MODELS]
   const fallback = local[0] || STATIC_MODELS.find((m) => m.default) || STATIC_MODELS[0]
-  return { models, running, ollama: status, defaultModel: fallback.key }
+  return { models, embedModels, running, ollama: status, defaultModel: fallback.key }
 }
 
 /** Resolve a model key to a catalog entry (looking Ollama models up live). */

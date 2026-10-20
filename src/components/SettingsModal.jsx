@@ -16,6 +16,8 @@ import {
   Moon,
   MonitorSmartphone,
   Loader2,
+  Fingerprint,
+  Brain,
   ShieldCheck,
   ShieldOff,
   Lock,
@@ -28,12 +30,15 @@ import { api } from '../services/api.js'
 import { formatCost, formatTokens, formatBytes, formatRelativeTime } from '../utils/format.js'
 import { SHORTCUTS } from '../hooks/useShortcuts.js'
 import { Modal, Section, Toggle, Segmented, Stat } from './ui.jsx'
+import { CANCELLED } from '../services/biometric.js'
 import CapabilityBadges from './CapabilityBadges.jsx'
 import Markdown from './Markdown.jsx'
+import MemoryTab from './MemoryTab.jsx'
 
 const TABS = [
   { id: 'general', label: 'Genel', icon: SlidersHorizontal },
   { id: 'appearance', label: 'Görünüm', icon: Palette },
+  { id: 'memory', label: 'Bellek', icon: Brain },
   { id: 'ollama', label: 'Ollama', icon: HardDrive },
   { id: 'security', label: 'Güvenlik', icon: ShieldCheck },
   { id: 'keys', label: 'API Anahtarları', icon: KeyRound },
@@ -72,9 +77,10 @@ export default function SettingsModal() {
         <button onClick={closeSettings} className="icon-btn absolute right-3 top-3 h-8 w-8" title="Kapat">
           <X size={18} />
         </button>
-        <div className="p-6">
+        <div key={tab} className="p-6 animate-fade-in">
           {tab === 'general' && <GeneralTab />}
           {tab === 'appearance' && <AppearanceTab />}
+          {tab === 'memory' && <MemoryTab />}
           {tab === 'ollama' && <OllamaTab />}
           {tab === 'security' && <SecurityTab />}
           {tab === 'keys' && <KeysTab />}
@@ -163,6 +169,14 @@ function GeneralTab() {
               onChange={(v) => updateSetting('autoTitle', v)}
               label="Başlığı modele yazdır"
               desc="İlk yanıttan sonra yerel model sohbete kısa bir başlık verir."
+            />
+          </div>
+          <div className="py-2">
+            <Toggle
+              checked={settings.autoCompact}
+              onChange={(v) => updateSetting('autoCompact', v)}
+              label="Sohbeti otomatik sıkıştır"
+              desc="Yerel modelde bağlam %80'e ulaşınca eski mesajlar özetlenir; mesajlar silinmez."
             />
           </div>
           <div className="py-2">
@@ -307,6 +321,18 @@ function AppearanceTab() {
         />
       </Section>
 
+      <Section title="Animasyonlar" desc="“Sistem”, işletim sisteminizdeki “hareketi azalt” tercihine uyar.">
+        <Segmented
+          value={settings.motion}
+          onChange={(v) => updateSetting('motion', v)}
+          options={[
+            { value: 'system', label: 'Sistem' },
+            { value: 'full', label: 'Açık' },
+            { value: 'reduced', label: 'Kapalı' },
+          ]}
+        />
+      </Section>
+
       <button
         className="btn-ghost px-3 py-1.5 text-xs"
         onClick={() =>
@@ -332,6 +358,7 @@ const APPEARANCE_DEFAULTS = {
   chatFont: 'sans',
   lineHeight: 'normal',
   chatWidth: 'normal',
+  motion: 'system',
 }
 
 const PREVIEW_TEXT =
@@ -400,6 +427,8 @@ function SecurityTab() {
 
       <PasswordForm passwordSet={auth.passwordSet} />
 
+      {auth.passwordSet && <BiometricSection />}
+
       {auth.passwordSet && (
         <>
           <Section title="Otomatik kilit" desc="Bu süre boyunca işlem yapılmazsa uygulama kilitlenir.">
@@ -420,6 +449,82 @@ function SecurityTab() {
           </button>
         </>
       )}
+    </div>
+  )
+}
+
+function BiometricSection() {
+  const bio = useStore((s) => s.biometric)
+  const enableBiometric = useStore((s) => s.enableBiometric)
+  const disableBiometric = useStore((s) => s.disableBiometric)
+  const toast = useStore((s) => s.toast)
+  const [asking, setAsking] = useState(false)
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+
+  if (!bio.available) return null
+  const name = bio.touchId ? 'Touch ID' : 'Mac ile doğrulama'
+
+  const onToggle = async (on) => {
+    setError(null)
+    if (on) return setAsking(true)
+    await disableBiometric()
+    toast(`${name} kapatıldı`)
+  }
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!password || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await enableBiometric(password)
+      setAsking(false)
+      setPassword('')
+      toast(`${name} açıldı — artık kilidi parmak izinizle açabilirsiniz`)
+    } catch (err) {
+      if (err !== CANCELLED) setError(err.code === 'WRONG_PASSWORD' ? 'Şifre yanlış.' : String(err.message || err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-border bg-surface-2 p-3">
+      <Toggle
+        checked={bio.enabled || asking}
+        onChange={onToggle}
+        label={
+          <span className="flex items-center gap-1.5">
+            <Fingerprint size={15} className="text-accent" /> {name} ile kilit aç
+          </span>
+        }
+        desc="Şifre macOS Anahtar Zinciri’nde saklanır; yalnızca parmak izi (ya da Mac şifreniz) doğrulanınca kullanılır."
+      />
+      {asking && !bio.enabled && (
+        <form onSubmit={submit} className="mt-3 flex gap-2 animate-fade-in">
+          <input
+            autoFocus
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value)
+              setError(null)
+            }}
+            placeholder="Mevcut şifre"
+            className={`input flex-1 ${error ? 'border-red-500/60' : ''}`}
+          />
+          <button type="submit" disabled={!password || busy} className="btn-accent px-3">
+            {busy ? <Loader2 size={14} className="animate-spin" /> : 'Etkinleştir'}
+          </button>
+          <button type="button" className="btn-ghost px-3" onClick={() => setAsking(false)}>
+            Vazgeç
+          </button>
+        </form>
+      )}
+      {error && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
     </div>
   )
 }
@@ -836,7 +941,7 @@ function PullModel() {
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
             <div
-              className={`h-full rounded-full bg-accent transition-[width] duration-300 ${pct === null ? 'w-1/3 animate-pulse' : ''}`}
+              className={`progress-stripes h-full rounded-full bg-accent transition-[width] duration-300 ${pct === null ? 'w-1/3' : ''}`}
               style={pct !== null ? { width: `${pct}%` } : undefined}
             />
           </div>

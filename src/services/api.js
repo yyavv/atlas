@@ -131,6 +131,18 @@ export const api = {
   updateChat: (id, data) =>
     request(`/chats/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteChat: (id) => request(`/chats/${id}`, { method: "DELETE" }),
+  compactChat: (chatId, data) =>
+    request(`/chats/${chatId}/compact`, { method: "POST", body: JSON.stringify(data) }),
+  uncompactChat: (chatId, summaryId) =>
+    request(`/chats/${chatId}/uncompact`, {
+      method: "POST",
+      body: JSON.stringify({ summaryId }),
+    }),
+  switchBranch: (chatId, messageId) =>
+    request(`/chats/${chatId}/branch`, {
+      method: "POST",
+      body: JSON.stringify({ messageId }),
+    }),
 
   // messages
   updateMessage: (id, content) =>
@@ -139,6 +151,43 @@ export const api = {
       body: JSON.stringify({ content }),
     }),
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
+
+  // knowledge base
+  // long-term memory
+  listMemories: () => request("/memories"),
+  addMemory: (content) => request("/memories", { method: "POST", body: JSON.stringify({ content }) }),
+  updateMemory: (id, content) =>
+    request(`/memories/${id}`, { method: "PATCH", body: JSON.stringify({ content }) }),
+  deleteMemory: (id) => request(`/memories/${id}`, { method: "DELETE" }),
+  clearMemories: () => request("/memories", { method: "DELETE" }),
+  undoMemory: (messageId) => request(`/memories/undo/${messageId}`, { method: "POST" }),
+
+  listCollections: () => request("/collections"),
+  createCollection: (data) =>
+    request("/collections", { method: "POST", body: JSON.stringify(data) }),
+  updateCollection: (id, data) =>
+    request(`/collections/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteCollection: (id) => request(`/collections/${id}`, { method: "DELETE" }),
+  listDocuments: (collectionId) => request(`/collections/${collectionId}/documents`),
+  uploadDocument: (collectionId, doc) =>
+    request(`/collections/${collectionId}/documents`, {
+      method: "POST",
+      body: JSON.stringify(doc),
+    }),
+  deleteDocument: (collectionId, docId) =>
+    request(`/collections/${collectionId}/documents/${docId}`, { method: "DELETE" }),
+  searchCollection: (collectionId, query) =>
+    request(`/collections/${collectionId}/search`, {
+      method: "POST",
+      body: JSON.stringify({ query }),
+    }),
+
+  // files
+  extractFile: (name, mime, data) =>
+    request("/files/extract", {
+      method: "POST",
+      body: JSON.stringify({ name, mime, data }),
+    }),
 
   // ollama
   ollamaStatus: () => request("/ollama/status"),

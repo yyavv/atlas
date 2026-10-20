@@ -175,6 +175,10 @@ export async function listModels({ timeoutMs = 3000 } = {}) {
   return entries.sort((a, b) => a.label.localeCompare(b.label))
 }
 
+/** True for models that can only embed (e.g. embeddinggemma), not chat. */
+export const isEmbeddingModel = (entry) =>
+  entry.capabilities.includes('embedding') && !entry.capabilities.includes('completion')
+
 export async function version({ timeoutMs = 2000 } = {}) {
   const data = await json('/api/version', { timeoutMs })
   return data.version
@@ -206,7 +210,7 @@ export function pullModel(name, signal) {
 }
 
 /** One-shot, non-streaming chat (used for title generation). */
-export async function chatOnce({ model, messages, think, options, keepAlive, timeoutMs = 60000 }) {
+export async function chatOnce({ model, messages, think, options, keepAlive, format, timeoutMs = 60000 }) {
   const data = await json('/api/chat', {
     method: 'POST',
     timeoutMs,
@@ -217,6 +221,7 @@ export async function chatOnce({ model, messages, think, options, keepAlive, tim
       ...(think !== undefined ? { think } : {}),
       ...(options ? { options } : {}),
       ...(keepAlive !== undefined ? { keep_alive: keepAlive } : {}),
+      ...(format ? { format } : {}),
     },
   })
   return data.message?.content || ''

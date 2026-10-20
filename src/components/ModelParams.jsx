@@ -76,7 +76,7 @@ export default function ModelParams({ model, prefs }) {
       </button>
 
       {open && (
-        <div className="popover absolute bottom-11 left-0 z-30 flex max-h-[min(36rem,75vh)] w-[21rem] flex-col overflow-hidden animate-fade-in">
+        <div className="popover absolute bottom-11 left-0 z-30 flex max-h-[min(36rem,75vh)] w-[21rem] flex-col overflow-hidden origin-bottom-left animate-pop-in">
           <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
             <div className="min-w-0">
               <div className="text-sm font-medium text-content-primary">Parametreler</div>

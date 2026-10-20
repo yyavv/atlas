@@ -9,6 +9,9 @@ import messagesRouter from "./routes/messages.js";
 import settingsRouter from "./routes/settings.js";
 import streamRouter from "./routes/stream.js";
 import ollamaRouter from "./routes/ollama.js";
+import filesRouter from "./routes/files.js";
+import collectionsRouter from "./routes/collections.js";
+import memoriesRouter from "./routes/memories.js";
 
 // Initialise the database (creates file + schema on first run). An encrypted
 // database stays closed until the user unlocks it from the app.
@@ -34,6 +37,9 @@ app.use("/api/messages", messagesRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/chat", streamRouter);
 app.use("/api/ollama", ollamaRouter);
+app.use("/api/files", filesRouter);
+app.use("/api/collections", collectionsRouter);
+app.use("/api/memories", memoriesRouter);
 
 // Fallback error handler.
 app.use((err, req, res, next) => {
@@ -71,6 +77,19 @@ function shutdown() {
   });
 }
 process.on("SIGINT", shutdown);
+
+// Started by the desktop app: quit if the app goes away without stopping us
+// (crash, force quit), so no orphan keeps the port and database open.
+const parentPid = Number(process.env.ATLAS_PARENT_PID);
+if (parentPid) {
+  setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch {
+      shutdown();
+    }
+  }, 2000).unref();
+}
 // A request still running when the database gets locked can fail late; log it
 // instead of letting it take the whole server down.
 process.on("unhandledRejection", (err) => console.error("Unhandled rejection:", err));

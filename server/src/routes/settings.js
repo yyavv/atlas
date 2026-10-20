@@ -9,9 +9,10 @@ const router = Router()
 // Catalog of models + providers + which providers are usable right now.
 router.get('/catalog', async (req, res, next) => {
   try {
-    const { models, running, ollama, defaultModel } = await buildCatalog()
+    const { models, embedModels, running, ollama, defaultModel } = await buildCatalog()
     res.json({
       models,
+      embedModels,
       running,
       ollama,
       providers: listProviders(),

@@ -11,11 +11,11 @@ export function Modal({ onClose, className = '', children }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 animate-fade-in-fast dark:bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px] animate-fade-in-fast dark:bg-black/60"
       onMouseDown={onClose}
     >
       <div
-        className={`overflow-hidden rounded-2xl border border-border bg-surface-1 shadow-2xl shadow-black/20 animate-fade-in dark:shadow-black/50 ${className}`}
+        className={`overflow-hidden rounded-2xl border border-border bg-surface-1 shadow-2xl shadow-black/20 animate-scale-in dark:shadow-black/50 ${className}`}
         onMouseDown={(e) => e.stopPropagation()}
       >
         {children}
@@ -56,7 +56,7 @@ export function Toggle({ checked, onChange, label, desc }) {
         }`}
       >
         <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+          className={`absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
             checked ? 'translate-x-[1.125rem]' : 'translate-x-0.5'
           }`}
         />
@@ -72,7 +72,7 @@ export function Segmented({ value, onChange, options }) {
         <button
           key={o.value}
           onClick={() => onChange(o.value)}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-all duration-200 ${
             value === o.value
               ? 'bg-surface-0 text-content-primary shadow-sm'
               : 'text-content-secondary hover:text-content-primary'

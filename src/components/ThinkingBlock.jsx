@@ -32,9 +32,14 @@ export default function ThinkingBlock({ message }) {
         onClick={() => setUserOpen(!open)}
         className="group/think flex items-center gap-1.5 rounded-md py-1 text-sm text-content-tertiary transition-colors hover:text-content-primary"
       >
-        <Lightbulb size={14} className={isThinking ? 'text-amber-500 dark:text-amber-400' : ''} />
+        <Lightbulb
+          size={14}
+          className={isThinking ? 'animate-glow text-amber-500 dark:text-amber-400' : ''}
+          fill={isThinking ? 'currentColor' : 'none'}
+          fillOpacity={0.3}
+        />
         <span className={isThinking ? 'shimmer-text font-medium' : ''}>{label}</span>
-        <ChevronRight size={14} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight size={14} className={`transition-transform duration-200 ${open ? 'rotate-90' : ''}`} />
       </button>
       {open && (
         <div className="mt-1.5 max-h-[28rem] overflow-y-auto border-l-2 border-border-strong pl-4 animate-fade-in-fast">

@@ -24,7 +24,7 @@ export function useShortcuts() {
       const s = useStore.getState()
       if (s.auth.locked) return
       const mod = isMac ? e.metaKey : e.ctrlKey
-      const modalOpen = s.settingsOpen || s.chatSettingsOpen
+      const modalOpen = s.settingsOpen || s.chatSettingsOpen || s.libraryOpen
 
       if (e.key === 'Escape' && s.streaming && !modalOpen) {
         e.preventDefault()

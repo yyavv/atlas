@@ -4,9 +4,11 @@ import { useStore } from '../store/useStore.js'
 import { useAutoResize } from '../hooks/useAutoResize.js'
 import { ALT } from '../hooks/useShortcuts.js'
 import { supports, effectiveThink, THINK_LEVEL_LABELS } from '../utils/models.js'
-import { formatTokens } from '../utils/format.js'
 import ModelSelector from './ModelSelector.jsx'
 import ModelParams from './ModelParams.jsx'
+import CollectionPicker from './CollectionPicker.jsx'
+import MemoryIndicator from './MemoryIndicator.jsx'
+import ContextMeter from './ContextMeter.jsx'
 import Attachments from './Attachments.jsx'
 
 const EMPTY = {}
@@ -16,6 +18,7 @@ export default function Composer() {
   const send = useStore((s) => s.send)
   const stop = useStore((s) => s.stop)
   const streaming = useStore((s) => s.streaming)
+  const compacting = useStore((s) => s.compacting)
   const keys = useStore((s) => s.catalog.keys)
   const model = useStore((s) => s.currentModel())
   const prefs = useStore((s) => s.modelPrefs[s.selectedModel]) || EMPTY
@@ -28,7 +31,7 @@ export default function Composer() {
   const fileRef = useRef(null)
 
   const needsKey = model && !keys[model.provider]
-  const canSend = (value.trim() || attachments.length > 0) && !streaming
+  const canSend = (value.trim() || attachments.length > 0) && !streaming && !compacting
 
   const submit = async () => {
     if (!canSend) return
@@ -66,7 +69,7 @@ export default function Composer() {
             .
           </div>
         )}
-        <div className="rounded-2xl border border-border bg-surface-2 shadow-lg shadow-black/5 transition-colors focus-within:border-border-strong dark:shadow-black/20">
+        <div className="composer-box rounded-2xl border border-border bg-surface-2 shadow-lg shadow-black/5 focus-within:border-border-strong dark:shadow-black/20">
           {attachments.length > 0 && (
             <div className="px-3 pt-3">
               <Attachments items={attachments} onRemove={removeAttachment} />
@@ -100,8 +103,8 @@ export default function Composer() {
                 className="icon-btn h-8 w-8 shrink-0"
                 title={
                   supports(model, 'vision')
-                    ? 'Dosya veya görsel ekle (sürükle-bırak / yapıştır da olur)'
-                    : 'Metin/kod dosyası ekle'
+                    ? 'Görsel, PDF veya dosya ekle (sürükle-bırak / yapıştır da olur)'
+                    : 'PDF, metin veya kod dosyası ekle'
                 }
                 onClick={() => fileRef.current?.click()}
               >
@@ -110,14 +113,16 @@ export default function Composer() {
               <ModelSelector />
               <ThinkToggle model={model} prefs={prefs} />
               <ModelParams model={model} prefs={prefs} />
+              <CollectionPicker />
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <MemoryIndicator model={model} />
               <ContextMeter model={model} prefs={prefs} />
               {streaming ? (
                 <button
                   onClick={stop}
-                  className="btn h-8 w-8 rounded-lg bg-surface-3 text-content-primary hover:bg-border-strong"
+                  className="btn h-8 w-8 rounded-lg bg-surface-3 text-content-primary animate-spin-in hover:bg-border-strong"
                   title="Durdur (Esc)"
                 >
                   <Square size={14} className="fill-current" />
@@ -126,10 +131,10 @@ export default function Composer() {
                 <button
                   onClick={submit}
                   disabled={!canSend}
-                  className="btn h-8 w-8 rounded-lg bg-accent text-white hover:bg-accent-hover disabled:bg-surface-3 disabled:text-content-tertiary"
+                  className="btn group/send h-8 w-8 rounded-lg bg-accent text-white shadow-sm shadow-accent/30 hover:bg-accent-hover hover:shadow-md hover:shadow-accent/40 disabled:bg-surface-3 disabled:text-content-tertiary disabled:shadow-none"
                   title="Gönder"
                 >
-                  <ArrowUp size={18} />
+                  <ArrowUp size={18} className="transition-transform duration-200 group-hover/send:-translate-y-0.5" />
                 </button>
               )}
             </div>
@@ -175,69 +180,13 @@ function ThinkToggle({ model, prefs }) {
           : 'text-content-tertiary hover:bg-surface-3 hover:text-content-primary'
       }`}
     >
-      {on ? <Lightbulb size={16} fill="currentColor" fillOpacity={0.25} /> : <LightbulbOff size={16} />}
+      {/* key → the icon remounts, replaying its animation on every switch */}
+      {on ? (
+        <Lightbulb key="on" size={16} fill="currentColor" fillOpacity={0.25} className="animate-bulb-on" />
+      ) : (
+        <LightbulbOff key="off" size={16} className="animate-pop" />
+      )}
       <span className="hidden text-xs md:inline">{supported ? label : 'Düşünme yok'}</span>
     </button>
-  )
-}
-
-/* ---------------------------- context meter --------------------------- */
-
-function ContextMeter({ model, prefs }) {
-  const messages = useStore((s) => s.messages)
-  const running = useStore((s) => s.catalog.running)
-  if (!model) return null
-
-  let last = null
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role === 'assistant' && (m.input_tokens || m.output_tokens)) {
-      last = m
-      break
-    }
-  }
-  if (!last) return null
-
-  const used = (last.input_tokens || 0) + (last.output_tokens || 0)
-  const limit =
-    prefs.options?.num_ctx ||
-    running.find((r) => r.name === model.id)?.contextLength ||
-    (model.local ? null : model.contextWindow)
-  if (!limit) return null
-
-  const pct = Math.min(1, used / limit)
-  const r = 7
-  const c = 2 * Math.PI * r
-  const color =
-    pct > 0.9 ? 'text-red-500' : pct > 0.75 ? 'text-amber-500' : 'text-content-tertiary'
-
-  return (
-    <div
-      className={`flex items-center gap-1.5 text-[0.6875rem] ${color}`}
-      title={
-        `Bağlam: ${used.toLocaleString('tr-TR')} / ${limit.toLocaleString('tr-TR')} token` +
-        (pct > 0.9
-          ? '\nBağlam dolmak üzere — eski mesajlar modele ulaşmayabilir. Parametrelerden num_ctx değerini artırın ya da yeni sohbet açın.'
-          : '')
-      }
-    >
-      <svg width="18" height="18" viewBox="0 0 18 18" className="-rotate-90">
-        <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-        <circle
-          cx="9"
-          cy="9"
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - pct)}
-          strokeLinecap="round"
-        />
-      </svg>
-      <span className="hidden sm:inline">
-        {formatTokens(used)}/{formatTokens(limit)}
-      </span>
-    </div>
   )
 }

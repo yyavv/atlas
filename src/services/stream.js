@@ -114,6 +114,12 @@ function dispatch(frame, handlers, state) {
     case "meta":
       handlers.onMeta?.(parsed);
       break;
+    case "sources":
+      handlers.onSources?.(parsed.sources);
+      break;
+    case "notice":
+      handlers.onNotice?.(parsed.message);
+      break;
     case "thinking":
       handlers.onThinking?.(parsed.text);
       break;
@@ -125,6 +131,9 @@ function dispatch(frame, handlers, state) {
       break;
     case "title":
       handlers.onTitle?.(parsed.title);
+      break;
+    case "memory":
+      handlers.onMemory?.(parsed);
       break;
     case "done":
       state.finished = true;

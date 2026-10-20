@@ -6,7 +6,9 @@ import {
   setAuthLostHandler,
 } from "../services/api.js";
 import { streamChat } from "../services/stream.js";
+import * as biometric from "../services/biometric.js";
 import { readFiles } from "../utils/files.js";
+import { contextUsage, AUTO_COMPACT_AT } from "../utils/context.js";
 import {
   findModel,
   keyOf,
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS = {
   chatFontSize: "md", // sm | md | lg | xl — message text
   chatFont: "sans", // sans | serif | mono
   lineHeight: "normal", // compact | normal | relaxed
+  motion: "system", // system | full | reduced
   autoTitle: true,
   sendOnEnter: true,
   showStats: true,
@@ -34,6 +37,8 @@ export const DEFAULT_SETTINGS = {
   keepAlive: "", // Ollama keep_alive default ("" = Ollama's own default)
   ollamaUrl: "",
   autoLockMinutes: 0, // 0 = never (only when a password is set)
+  autoCompact: true, // summarise older messages when the context is ~80% full
+  memory: "auto", // long-term memory: auto | explicit (only when asked) | off
 };
 
 // Appearance is mirrored to localStorage so the lock screen (shown before the
@@ -46,6 +51,7 @@ const APPEARANCE_KEYS = [
   "chatFontSize",
   "chatFont",
   "lineHeight",
+  "motion",
 ];
 
 function cacheAppearance(settings) {
@@ -106,11 +112,19 @@ export const useStore = create((set, get) => ({
   modelIsFallback: false, // selectedModel is a stand-in while savedModel is unavailable
   settings: { ...DEFAULT_SETTINGS, ...readLocal("atlas.appearance", {}) },
   auth: { passwordSet: false, locked: false, dbPath: "" },
+  // Touch ID unlock (macOS app only) — see services/biometric.js
+  biometric: { available: false, touchId: false, enabled: false },
   modelPrefs: {}, // model key -> { think, options: {…}, keepAlive, system }
   draftAttachments: [],
   draftChatSystem: "", // system prompt for a chat that doesn't exist yet
+  draftCollectionId: null, // knowledge-base collection for a chat that doesn't exist yet
+  collections: [],
+  libraryOpen: false,
+  memories: [],
+  memoryMax: 100,
   searchQuery: "",
   streaming: false,
+  compacting: false,
   abortFn: null,
   settingsOpen: false,
   settingsTab: "general",
@@ -128,6 +142,7 @@ export const useStore = create((set, get) => ({
       await waitForLocalServer({ retries: 20, delayMs: 250 });
       const status = await api.authStatus();
       set({ auth: status });
+      await get().refreshBiometric();
       if (status.locked) return;
       await get()._loadData();
     } catch (err) {
@@ -138,10 +153,11 @@ export const useStore = create((set, get) => ({
   // Load everything that lives in the (possibly encrypted) database.
   async _loadData() {
     try {
-      const [catalog, saved, chats] = await Promise.all([
+      const [catalog, saved, chats, collections] = await Promise.all([
         api.getCatalog(),
         api.getSettings(),
         api.listChats(),
+        api.listCollections().catch(() => []),
       ]);
       const settings = { ...DEFAULT_SETTINGS };
       for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -154,6 +170,7 @@ export const useStore = create((set, get) => ({
         modelPrefs: saved.modelPrefs || {},
         selectedModel: normalizeKey(saved.selectedModel),
         savedModel: normalizeKey(saved.selectedModel),
+        collections,
         ready: true,
       });
       cacheAppearance(settings);
@@ -171,6 +188,34 @@ export const useStore = create((set, get) => ({
     setAuthToken(token);
     set((s) => ({ auth: { ...s.auth, locked: false }, error: null }));
     await get()._loadData();
+  },
+
+  /** Touch ID → password from the Keychain → normal unlock. */
+  async unlockWithBiometric() {
+    const password = await biometric.unlockWithBiometric();
+    try {
+      await get().unlock(password);
+    } catch (err) {
+      // The stored password went stale (changed from another install?) — forget it.
+      if (err.code === "WRONG_PASSWORD") await get().disableBiometric();
+      throw err;
+    }
+  },
+
+  async refreshBiometric() {
+    set({ biometric: await biometric.biometricStatus() });
+  },
+
+  /** Verifies `password` with the server, then confirms with Touch ID and stores it. */
+  async enableBiometric(password) {
+    await api.unlock(password); // throws WRONG_PASSWORD
+    await biometric.enableBiometric(password);
+    await get().refreshBiometric();
+  },
+
+  async disableBiometric() {
+    await biometric.disableBiometric().catch(() => {});
+    await get().refreshBiometric();
   },
 
   async lock() {
@@ -191,6 +236,10 @@ export const useStore = create((set, get) => ({
       activeChat: null,
       draftAttachments: [],
       draftChatSystem: "",
+      draftCollectionId: null,
+      collections: [],
+      libraryOpen: false,
+      memories: [],
       modelPrefs: {},
       searchQuery: "",
       streaming: false,
@@ -206,6 +255,11 @@ export const useStore = create((set, get) => ({
     const result = await api.setPassword(current, next);
     setAuthToken(result.token);
     set((s) => ({ auth: { ...s.auth, passwordSet: result.passwordSet, locked: false } }));
+    // Keep Touch ID in step: follow a changed password, forget a removed one.
+    if (get().biometric.enabled) {
+      if (next) await biometric.updateBiometric(next).catch(() => {});
+      else await get().disableBiometric();
+    }
   },
 
   /* ---------------------------- catalog ---------------------------- */
@@ -220,6 +274,30 @@ export const useStore = create((set, get) => ({
     } finally {
       set({ catalogLoading: false });
     }
+  },
+
+  /** Free RAM/VRAM by evicting models from Ollama right away. */
+  // Ollama defers the unload of a model that's still serving a request, so
+  // check what actually left memory before reporting.
+  async unloadModels(names) {
+    const short = (n) => n.split("/").pop();
+    const results = await Promise.allSettled(names.map((n) => api.ollamaUnload(n)));
+    const failed = results.filter((r) => r.status === "rejected");
+    await new Promise((r) => setTimeout(r, 700));
+    await get().refreshRunning();
+    const still = names.filter((n) => get().catalog.running.some((r) => r.name === n));
+
+    if (failed.length) get().toast(`Boşaltılamadı: ${failed[0].reason?.message}`, "error");
+    else if (still.length)
+      get().toast(
+        `${still.map(short).join(", ")} şu an kullanımda — mevcut istek bitince bellekten boşaltılacak.`,
+      );
+    else
+      get().toast(
+        names.length === 1
+          ? `${short(names[0])} bellekten boşaltıldı`
+          : `${names.length} model bellekten boşaltıldı`,
+      );
   },
 
   async refreshRunning() {
@@ -277,6 +355,7 @@ export const useStore = create((set, get) => ({
       messages: [],
       error: null,
       draftChatSystem: "",
+      draftCollectionId: null,
     });
     requestAnimationFrame(() => document.getElementById("composer-input")?.focus());
   },
@@ -330,10 +409,153 @@ export const useStore = create((set, get) => ({
     set({ activeChat: updated });
   },
 
+  // Removes the message and every reply branching off it; the server
+  // answers with the branch to show next.
+  /* ------------------------ long-term memory ------------------------ */
+  async loadMemories() {
+    try {
+      const { memories, max } = await api.listMemories();
+      set({ memories, memoryMax: max });
+    } catch {
+      /* keep previous list */
+    }
+  },
+
+  async addMemory(content) {
+    const memory = await api.addMemory(content);
+    set((s) => ({ memories: [...s.memories, memory] }));
+  },
+
+  async updateMemory(id, content) {
+    const memory = await api.updateMemory(id, content);
+    set((s) => ({ memories: s.memories.map((m) => (m.id === id ? memory : m)) }));
+  },
+
+  async deleteMemory(id) {
+    await api.deleteMemory(id);
+    set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
+  },
+
+  async clearMemories() {
+    await api.clearMemories();
+    set({ memories: [] });
+  },
+
+  /** Revert what an answer saved to / removed from memory. */
+  async undoMemory(messageId) {
+    try {
+      const { memories } = await api.undoMemory(messageId);
+      set((s) => ({
+        memories,
+        messages: s.messages.map((m) =>
+          m.id === messageId && m.stats?.memory
+            ? { ...m, stats: { ...m.stats, memory: { ...m.stats.memory, undone: true } } }
+            : m,
+        ),
+      }));
+      get().toast("Bellek değişikliği geri alındı");
+    } catch (err) {
+      get().toast(err.message, "error");
+    }
+  },
+
+  /* ------------------------ knowledge base ------------------------ */
+  async loadCollections() {
+    try {
+      set({ collections: await api.listCollections() });
+    } catch {
+      /* keep previous list */
+    }
+  },
+
+  openLibrary() {
+    set({ libraryOpen: true });
+  },
+  closeLibrary() {
+    set({ libraryOpen: false });
+    get().loadCollections();
+  },
+
+  /** Link the current (or not-yet-created) chat to a collection, or null to unlink. */
+  async setChatCollection(collectionId) {
+    const { activeChatId } = get();
+    if (!activeChatId) {
+      set({ draftCollectionId: collectionId });
+      return;
+    }
+    const updated = await api.updateChat(activeChatId, { collection_id: collectionId });
+    set({ activeChat: updated });
+  },
+
   async deleteMessage(id) {
-    if (get().streaming) return;
-    set((s) => ({ messages: s.messages.filter((m) => m.id !== id) }));
-    if (!String(id).startsWith("tmp-")) await api.deleteMessage(id).catch(() => {});
+    const { streaming, activeChatId } = get();
+    if (streaming || String(id).startsWith("tmp-")) return;
+    try {
+      const { messages } = await api.deleteMessage(id);
+      if (get().activeChatId === activeChatId) set({ messages });
+    } catch (err) {
+      get().toast(`Silinemedi: ${err.message}`, "error");
+    }
+  },
+
+  /* -------------------------- compaction ------------------------- */
+  /** Context usage of the active branch for the selected model (or null). */
+  contextUsage() {
+    const { messages, catalog, selectedModel } = get();
+    return contextUsage(messages, get().currentModel(), get().prefsFor(selectedModel), catalog.running);
+  },
+
+  /** Summarise the older part of the chat so it fits the model's context. */
+  async compact({ auto = false } = {}) {
+    const { activeChatId, streaming, compacting } = get();
+    if (!activeChatId || streaming || compacting) return false;
+    const params = get()._requestParams();
+    set({ compacting: true });
+    try {
+      const { summary, messages } = await api.compactChat(activeChatId, {
+        model: params.model,
+        options: params.options,
+        keepAlive: params.keepAlive,
+      });
+      if (get().activeChatId === activeChatId) set({ messages });
+      const { beforeTokens, afterTokens } = summary.stats || {};
+      const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+      get().toast(
+        `${auto ? "Bağlam dolmak üzereydi — sohbet" : "Sohbet"} özetlendi (${k(beforeTokens)} → ~${k(afterTokens)} token)`,
+      );
+      return true;
+    } catch (err) {
+      get().toast(`Sıkıştırılamadı: ${err.message}`, "error");
+      return false;
+    } finally {
+      set({ compacting: false });
+    }
+  },
+
+  async uncompact(summaryId) {
+    const { activeChatId, streaming } = get();
+    if (!activeChatId || streaming) return;
+    const { messages } = await api.uncompactChat(activeChatId, summaryId);
+    if (get().activeChatId === activeChatId) set({ messages });
+    get().toast("Özet kaldırıldı — model yine tüm geçmişi görecek");
+  },
+
+  /** Show a sibling version of a message (‹ 1/2 ›) and the branch under it. */
+  async switchBranch(messageId) {
+    const { streaming, activeChatId } = get();
+    if (streaming || !activeChatId) return;
+    const { messages } = await api.switchBranch(activeChatId, messageId);
+    if (get().activeChatId === activeChatId) set({ messages });
+  },
+
+  // Re-read the active branch so new messages get their sibling info.
+  async _reloadPath(chatId) {
+    try {
+      const chat = await api.getChat(chatId);
+      if (get().activeChatId === chatId && !get().streaming) set({ messages: chat.messages });
+    } catch {
+      /* keep what we have */
+    }
   },
 
   /* --------------------------- settings ---------------------------- */
@@ -448,6 +670,15 @@ export const useStore = create((set, get) => ({
       );
     }
     set((s) => ({ draftAttachments: [...s.draftAttachments, ...attachments] }));
+
+    const chars = attachments.reduce((n, a) => n + (a.content?.length || 0), 0);
+    const ctx = get().prefsFor(model?.key).options?.num_ctx || 8192;
+    if (model?.local && chars / 4 > ctx * 0.7) {
+      get().toast(
+        `Eklenen metin ~${Math.round(chars / 4000)}k token; modelin bağlamını (${Math.round(ctx / 1000)}k) aşabilir. Parametrelerden num_ctx'i artırın.`,
+        "error",
+      );
+    }
   },
 
   removeAttachment(index) {
@@ -538,6 +769,10 @@ export const useStore = create((set, get) => ({
             });
           }
         },
+        onSources: (sources) => {
+          patchStreaming(set, (m) => ({ ...m, sources }));
+        },
+        onNotice: (message) => get().toast(message, "error"),
         onThinking: (text) => {
           patchStreaming(set, (m) => ({
             ...m,
@@ -569,6 +804,13 @@ export const useStore = create((set, get) => ({
               s.activeChatId === id && s.activeChat ? { ...s.activeChat, title } : s.activeChat,
           }));
         },
+        onMemory: ({ messageId, memory }) => {
+          set((s) => ({
+            messages: s.messages.map((m) =>
+              m.id === messageId ? { ...m, stats: { ...(m.stats || {}), memory } } : m,
+            ),
+          }));
+        },
         onDone: (done) => {
           set((s) => ({
             streaming: false,
@@ -584,6 +826,7 @@ export const useStore = create((set, get) => ({
                     output_tokens: done.outputTokens,
                     cost: done.cost,
                     stats: done.stats,
+                    sources: m.sources,
                     streaming: false,
                   }
                 : m,
@@ -591,6 +834,7 @@ export const useStore = create((set, get) => ({
           }));
           get().refreshChats();
           get().refreshRunning();
+          get()._reloadPath(payload.chatId);
         },
         onError: (err) => {
           const code = err.code ? ` [${err.code}]` : "";
@@ -629,7 +873,7 @@ export const useStore = create((set, get) => ({
   async send(content) {
     const text = (content || "").trim();
     const attachments = get().draftAttachments;
-    if ((!text && attachments.length === 0) || get().streaming) return false;
+    if ((!text && attachments.length === 0) || get().streaming || get().compacting) return false;
 
     const model = get().currentModel();
     if (!model) {
@@ -645,12 +889,20 @@ export const useStore = create((set, get) => ({
       return false;
     }
 
+    // Context nearly full → condense older messages before this one goes out,
+    // instead of letting Ollama silently drop the start of the conversation.
+    if (get().activeChatId && get().settings.autoCompact && model.local) {
+      const usage = get().contextUsage();
+      if (usage && usage.pct >= AUTO_COMPACT_AT) await get().compact({ auto: true });
+    }
+
     let chatId = get().activeChatId;
     if (!chatId) {
       const chat = await api.createChat({
         model: model.id,
         provider: model.provider,
         system_prompt: get().draftChatSystem || null,
+        collection_id: get().draftCollectionId || null,
       });
       chatId = chat.id;
       set((s) => ({
@@ -658,6 +910,7 @@ export const useStore = create((set, get) => ({
         activeChatId: chatId,
         activeChat: chat,
         draftChatSystem: "",
+        draftCollectionId: null,
       }));
     }
 
@@ -680,15 +933,22 @@ export const useStore = create((set, get) => ({
     return true;
   },
 
-  async regenerate() {
+  // Answer again from the point of `messageId` (default: the last answer).
+  // The old answer stays as a sibling branch.
+  async regenerate(messageId) {
     const { activeChatId, messages, streaming } = get();
     if (!activeChatId || streaming) return;
-    // Drop trailing assistant message in the UI.
-    const trimmed = [...messages];
-    while (trimmed.length && trimmed[trimmed.length - 1].role === "assistant")
-      trimmed.pop();
-    set({ messages: trimmed });
-    get()._run({ chatId: activeChatId, mode: "regenerate" });
+    let idx = messageId ? messages.findIndex((m) => m.id === messageId) : -1;
+    if (idx === -1) {
+      idx = messages.length;
+      while (idx > 0 && messages[idx - 1].role === "assistant") idx--;
+    }
+    set({ messages: messages.slice(0, idx) });
+    get()._run({
+      chatId: activeChatId,
+      mode: "regenerate",
+      regenerateMessageId: messages[idx]?.role === "assistant" ? messages[idx].id : undefined,
+    });
   },
 
   async editMessage(messageId, newContent) {
@@ -696,9 +956,10 @@ export const useStore = create((set, get) => ({
     if (!activeChatId || streaming) return;
     const idx = messages.findIndex((m) => m.id === messageId);
     if (idx === -1) return;
-    // Keep everything up to the edited message; replace its content.
+    // Show the branch up to the edited message with the new text; the old
+    // version stays reachable through the ‹ › switcher.
     const kept = messages.slice(0, idx);
-    kept.push({ ...messages[idx], content: newContent });
+    kept.push({ ...messages[idx], id: `tmp-${Date.now()}`, content: newContent, branch: null });
     set({ messages: kept });
     get()._run({
       chatId: activeChatId,

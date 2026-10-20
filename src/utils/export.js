@@ -9,6 +9,9 @@ export function chatToMarkdown(title, messages, labelFor = (m) => m.model || 'As
       for (const a of m.attachments || []) {
         lines.push('', a.type === 'image' ? `_[görsel: ${a.name}]_` : `_[dosya: ${a.name}]_`)
       }
+    } else if (m.kind === 'summary') {
+      lines.push('---', '', '> **Sohbet özetlendi.** Model bu noktadan öncesini şu özet olarak gördü:', '')
+      lines.push(...(m.content || '').split('\n').map((l) => `> ${l}`), '', '---')
     } else if (m.role === 'assistant') {
       lines.push(`## 🤖 ${labelFor(m)}`, '')
       if (m.thinking) {

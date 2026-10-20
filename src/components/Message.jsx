@@ -1,16 +1,31 @@
 import { useState } from 'react'
-import { Copy, Check, Pencil, RefreshCw, Trash2, Gauge, Clock, AlertTriangle } from 'lucide-react'
+import {
+  Copy,
+  Check,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Gauge,
+  Clock,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
 import { useStore } from '../store/useStore.js'
 import { useClipboard } from '../hooks/useClipboard.js'
 import { useAutoResize } from '../hooks/useAutoResize.js'
 import Markdown from './Markdown.jsx'
 import ThinkingBlock from './ThinkingBlock.jsx'
 import Attachments from './Attachments.jsx'
+import Sources from './Sources.jsx'
+import MemoryNote from './MemoryNote.jsx'
+import SummaryDivider from './SummaryDivider.jsx'
 import Logo from './Logo.jsx'
 import { formatCost, formatTokens, formatDuration } from '../utils/format.js'
 import { findModel, keyOf } from '../utils/models.js'
 
 export default function Message({ message, isLast }) {
+  if (message.kind === 'summary') return <SummaryDivider message={message} />
   const isUser = message.role === 'user'
   return isUser ? <UserMessage message={message} /> : <AssistantMessage message={message} isLast={isLast} />
 }
@@ -34,7 +49,7 @@ function UserMessage({ message }) {
   }
 
   return (
-    <div className="group mb-7 flex flex-col items-end animate-fade-in">
+    <div className="group mb-7 flex flex-col items-end animate-slide-in-right">
       {message.attachments?.length > 0 && (
         <div className="mb-2 max-w-[85%]">
           <Attachments items={message.attachments} align="end" />
@@ -59,7 +74,7 @@ function UserMessage({ message }) {
           />
           <div className="flex items-center justify-end gap-2 px-1 pt-1">
             <span className="mr-auto text-[0.6875rem] text-content-tertiary">
-              Sonraki mesajlar silinip yanıt yeniden üretilecek
+              Yeni bir dal açılır; önceki sürüme ‹ › ile dönebilirsiniz
             </span>
             <button
               className="btn-ghost px-3 py-1.5"
@@ -82,25 +97,32 @@ function UserMessage({ message }) {
               {message.content}
             </div>
           )}
-          <div className="mt-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-            <ActionButton
-              icon={copied ? <Check size={14} /> : <Copy size={14} />}
-              label={copied ? 'Kopyalandı' : 'Kopyala'}
-              onClick={() => copy(message.content)}
-            />
-            {!streaming && (
-              <>
-                <ActionButton
-                  icon={<Pencil size={14} />}
-                  label="Düzenle"
-                  onClick={() => {
-                    setDraft(message.content)
-                    setEditing(true)
-                  }}
-                />
-                <ActionButton icon={<Trash2 size={14} />} label="Sil" onClick={() => deleteMessage(message.id)} />
-              </>
-            )}
+          <div className="mt-1 flex items-center gap-0.5">
+            <div className="flex translate-y-1 items-center gap-0.5 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+              <ActionButton
+                icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
+                label={copied ? 'Kopyalandı' : 'Kopyala'}
+                onClick={() => copy(message.content)}
+              />
+              {!streaming && (
+                <>
+                  <ActionButton
+                    icon={<Pencil size={14} />}
+                    label="Düzenle"
+                    onClick={() => {
+                      setDraft(message.content)
+                      setEditing(true)
+                    }}
+                  />
+                  <ActionButton
+                    icon={<Trash2 size={14} />}
+                    label="Sil (bu mesaj ve altındaki yanıtlar)"
+                    onClick={() => deleteMessage(message.id)}
+                  />
+                </>
+              )}
+            </div>
+            <BranchNav message={message} />
           </div>
         </>
       )}
@@ -124,9 +146,9 @@ function AssistantMessage({ message, isLast }) {
   const hasThinking = Boolean(message.thinking)
 
   return (
-    <div className="group mb-7 animate-fade-in">
+    <div className="group mb-7 animate-rise-in">
       <div className="mb-2 flex items-center gap-[8px]">
-        <Logo size={22} />
+        <Logo size={22} className={isStreaming ? 'animate-pulse' : ''} />
         <span className="text-xs font-medium text-content-secondary">{modelLabel}</span>
       </div>
 
@@ -136,13 +158,19 @@ function AssistantMessage({ message, isLast }) {
         {message.content ? (
           <Markdown content={message.content} />
         ) : isStreaming && !hasThinking ? (
-          <div className="flex items-center gap-1.5 py-1 text-content-tertiary">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-content-tertiary" />
+          <div className="flex items-center gap-2.5 py-1.5 text-content-tertiary">
+            <span className="typing-dots">
+              <span />
+              <span />
+              <span />
+            </span>
             <span className="shimmer-text text-sm">
               {message.provider === 'ollama' ? 'Model hazırlanıyor…' : 'Yanıt bekleniyor…'}
             </span>
           </div>
         ) : null}
+
+        {message.sources?.length > 0 && (message.content || !isStreaming) && <Sources sources={message.sources} />}
 
         {isStreaming && message.content && (
           <span className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-blink bg-content-primary align-middle" />
@@ -163,26 +191,33 @@ function AssistantMessage({ message, isLast }) {
                 </div>
               </div>
               {isLast && !streaming && (
-                <button className="btn-ghost mt-2 px-2.5 py-1 text-xs" onClick={regenerate}>
+                <button className="btn-ghost mt-2 px-2.5 py-1 text-xs" onClick={() => regenerate(message.id)}>
                   <RefreshCw size={12} /> Tekrar dene
                 </button>
               )}
             </div>
           ))}
 
+        {message.stats?.memory && !isStreaming && <MemoryNote messageId={message.id} memory={message.stats.memory} />}
+
         {/* Metadata + actions */}
         {!isStreaming && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6875rem] text-content-tertiary">
             <div className="flex items-center gap-0.5">
+              <BranchNav message={message} />
               {message.content && (
                 <ActionButton
-                  icon={copied ? <Check size={14} /> : <Copy size={14} />}
+                  icon={copied ? <Check size={14} className="animate-pop text-emerald-500" /> : <Copy size={14} />}
                   label={copied ? 'Kopyalandı' : 'Kopyala'}
                   onClick={() => copy(message.content)}
                 />
               )}
-              {isLast && !streaming && (
-                <ActionButton icon={<RefreshCw size={14} />} label="Yeniden üret" onClick={regenerate} />
+              {!streaming && (
+                <ActionButton
+                  icon={<RefreshCw size={14} />}
+                  label={isLast ? 'Yeniden üret' : 'Buradan yeniden üret (yeni dal)'}
+                  onClick={() => regenerate(message.id)}
+                />
               )}
               {!streaming && (
                 <ActionButton icon={<Trash2 size={14} />} label="Sil" onClick={() => deleteMessage(message.id)} />
@@ -202,7 +237,7 @@ function Stats({ message }) {
   if (!tokens && !stats) return null
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 opacity-0 transition-opacity group-hover:opacity-100">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
       <span className="h-3 w-px bg-border-strong" />
       {stats?.tokensPerSec ? (
         <span className="flex items-center gap-1" title="Üretim hızı">
@@ -236,6 +271,40 @@ function Stats({ message }) {
         </span>
       )}
       {message.cost > 0 && <span title="Tahmini maliyet">{formatCost(message.cost)}</span>}
+    </div>
+  )
+}
+
+// ‹ 2/3 › — switch between versions of this message (edits / regenerations).
+function BranchNav({ message }) {
+  const switchBranch = useStore((s) => s.switchBranch)
+  const streaming = useStore((s) => s.streaming)
+  const branch = message.branch
+  if (!branch || branch.siblings.length < 2) return null
+  const { index, siblings } = branch
+  const go = (i) => !streaming && switchBranch(siblings[i])
+
+  return (
+    <div className="flex items-center text-[0.6875rem] tabular-nums text-content-tertiary animate-fade-in">
+      <button
+        className="icon-btn h-6 w-6"
+        disabled={index === 0 || streaming}
+        onClick={() => go(index - 1)}
+        title="Önceki sürüm"
+      >
+        <ChevronLeft size={14} />
+      </button>
+      <span className="min-w-[2.25rem] text-center">
+        {index + 1} / {siblings.length}
+      </span>
+      <button
+        className="icon-btn h-6 w-6"
+        disabled={index === siblings.length - 1 || streaming}
+        onClick={() => go(index + 1)}
+        title="Sonraki sürüm"
+      >
+        <ChevronRight size={14} />
+      </button>
     </div>
   )
 }

@@ -3,7 +3,7 @@ import { getDb } from './db.js'
 
 const now = () => Date.now()
 
-const JSON_COLUMNS = ['attachments', 'stats']
+const JSON_COLUMNS = ['attachments', 'stats', 'sources']
 
 function parseJson(value) {
   if (value == null) return null
@@ -41,20 +41,34 @@ export const Chats = {
     return getDb().prepare(`SELECT * FROM chats WHERE id = ?`).get(id)
   },
 
-  create({ title = 'New chat', model = null, provider = null, systemPrompt = null } = {}) {
+  create({
+    title = 'New chat',
+    model = null,
+    provider = null,
+    systemPrompt = null,
+    collectionId = null,
+  } = {}) {
     const id = nanoid()
     const ts = now()
     getDb()
       .prepare(
-        `INSERT INTO chats (id, title, model, provider, system_prompt, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO chats (id, title, model, provider, system_prompt, collection_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, title, model, provider, systemPrompt || null, ts, ts)
+      .run(id, title, model, provider, systemPrompt || null, collectionId || null, ts, ts)
     return this.get(id)
   },
 
   update(id, fields) {
-    const allowed = ['title', 'model', 'provider', 'pinned', 'system_prompt']
+    const allowed = [
+      'title',
+      'model',
+      'provider',
+      'pinned',
+      'system_prompt',
+      'active_leaf_id',
+      'collection_id',
+    ]
     const keys = Object.keys(fields).filter((k) => allowed.includes(k))
     if (keys.length === 0) return this.get(id)
     const set = keys.map((k) => `${k} = @${k}`).join(', ')
@@ -103,30 +117,35 @@ export const Messages = {
   create({
     chatId,
     role,
+    kind = null,
     content = '',
     thinking = null,
     attachments = null,
+    parentId = null,
     provider = null,
     model = null,
     inputTokens = 0,
     outputTokens = 0,
     cost = 0,
     error = null,
+    stats = null,
   }) {
     const id = nanoid()
     const ts = now()
     getDb()
       .prepare(
         `INSERT INTO messages
-           (id, chat_id, role, content, thinking, attachments, provider, model,
-            input_tokens, output_tokens, cost, error, created_at)
-         VALUES (@id, @chatId, @role, @content, @thinking, @attachments, @provider, @model,
-                 @inputTokens, @outputTokens, @cost, @error, @ts)`
+           (id, chat_id, parent_id, role, kind, content, thinking, attachments, provider, model,
+            input_tokens, output_tokens, cost, error, stats, created_at)
+         VALUES (@id, @chatId, @parentId, @role, @kind, @content, @thinking, @attachments, @provider, @model,
+                 @inputTokens, @outputTokens, @cost, @error, @stats, @ts)`
       )
       .run({
         id,
         chatId,
+        parentId,
         role,
+        kind,
         content,
         thinking,
         attachments: attachments?.length ? JSON.stringify(attachments) : null,
@@ -136,6 +155,7 @@ export const Messages = {
         outputTokens,
         cost,
         error,
+        stats: stats ? JSON.stringify(stats) : null,
         ts,
       })
     Chats.touch(chatId)
@@ -147,6 +167,7 @@ export const Messages = {
       content: 'content',
       thinking: 'thinking',
       stats: 'stats',
+      sources: 'sources',
       provider: 'provider',
       model: 'model',
       inputTokens: 'input_tokens',
@@ -171,12 +192,82 @@ export const Messages = {
     getDb().prepare(`DELETE FROM messages WHERE id = ?`).run(id)
   },
 
-  // Delete a message and everything that came after it in the chat
-  // (used by edit + regenerate).
-  removeFrom(chatId, createdAt) {
+  /* ----- conversation tree -----
+   * Messages form a tree through parent_id: editing a message or
+   * regenerating an answer adds a sibling instead of overwriting. The chat's
+   * active_leaf_id picks which branch is shown. */
+
+  // Children grouped by parent ("" = top level), oldest first.
+  _children(all) {
+    const children = new Map()
+    for (const m of all) {
+      const key = m.parent_id || ''
+      if (!children.has(key)) children.set(key, [])
+      children.get(key).push(m)
+    }
+    return children
+  },
+
+  /** Root → leaf list of messages, each annotated with its sibling branch info. */
+  pathTo(chatId, leafId) {
+    const all = this.listByChat(chatId)
+    if (all.length === 0) return []
+    const byId = new Map(all.map((m) => [m.id, m]))
+    let node = byId.get(leafId) || all[all.length - 1]
+    const path = []
+    while (node) {
+      path.push(node)
+      node = node.parent_id ? byId.get(node.parent_id) : null
+    }
+    path.reverse()
+    const children = this._children(all)
+    return path.map((m) => {
+      const siblings = children.get(m.parent_id || '') || [m]
+      return {
+        ...m,
+        branch: { index: siblings.findIndex((s) => s.id === m.id), siblings: siblings.map((s) => s.id) },
+      }
+    })
+  },
+
+  path(chatId) {
+    return this.pathTo(chatId, Chats.get(chatId)?.active_leaf_id)
+  },
+
+  /** Follow the newest child down from a message to the end of its branch. */
+  latestLeaf(chatId, fromId) {
+    const children = this._children(this.listByChat(chatId))
+    let id = fromId
+    for (;;) {
+      const kids = children.get(id)
+      if (!kids?.length) return id
+      id = kids[kids.length - 1].id
+    }
+  },
+
+  /** Remove one node but keep its replies, re-attached to its parent. */
+  removeNode(id) {
+    const msg = this.get(id)
+    if (!msg) return
+    const db = getDb()
+    db.transaction(() => {
+      db.prepare(`UPDATE messages SET parent_id = ? WHERE parent_id = ?`).run(msg.parent_id, id)
+      db.prepare(`DELETE FROM messages WHERE id = ?`).run(id)
+    })()
+  },
+
+  /** Delete a message and every reply that branches off it. */
+  removeSubtree(id) {
     getDb()
-      .prepare(`DELETE FROM messages WHERE chat_id = ? AND created_at >= ?`)
-      .run(chatId, createdAt)
+      .prepare(
+        `WITH RECURSIVE sub(id) AS (
+           SELECT id FROM messages WHERE id = ?
+           UNION ALL
+           SELECT m.id FROM messages m JOIN sub ON m.parent_id = sub.id
+         )
+         DELETE FROM messages WHERE id IN (SELECT id FROM sub)`
+      )
+      .run(id)
   },
 }
 
@@ -287,5 +378,165 @@ export const Usage = {
       )
       .all()
     return { totals, byModel }
+  },
+}
+
+/* ------------------------ Knowledge base ------------------------- */
+
+export const Collections = {
+  list() {
+    return getDb()
+      .prepare(
+        `SELECT c.*,
+                COUNT(d.id) AS document_count,
+                COALESCE(SUM(d.chunk_count), 0) AS chunk_count,
+                COALESCE(SUM(d.status IN ('pending','processing')), 0) AS processing_count
+           FROM collections c
+           LEFT JOIN documents d ON d.collection_id = c.id
+          GROUP BY c.id
+          ORDER BY c.updated_at DESC`
+      )
+      .all()
+  },
+
+  get(id) {
+    return getDb().prepare(`SELECT * FROM collections WHERE id = ?`).get(id)
+  },
+
+  create({ name, description = null, embedModel }) {
+    const id = nanoid()
+    const ts = now()
+    getDb()
+      .prepare(
+        `INSERT INTO collections (id, name, description, embed_model, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, name, description, embedModel, ts, ts)
+    return this.get(id)
+  },
+
+  update(id, { name, description }) {
+    getDb()
+      .prepare(
+        `UPDATE collections SET name = COALESCE(?, name), description = COALESCE(?, description),
+                updated_at = ? WHERE id = ?`
+      )
+      .run(name ?? null, description ?? null, now(), id)
+    return this.get(id)
+  },
+
+  touch(id) {
+    getDb().prepare(`UPDATE collections SET updated_at = ? WHERE id = ?`).run(now(), id)
+  },
+
+  remove(id) {
+    const db = getDb()
+    db.transaction(() => {
+      db.prepare(`UPDATE chats SET collection_id = NULL WHERE collection_id = ?`).run(id)
+      db.prepare(`DELETE FROM collections WHERE id = ?`).run(id)
+    })()
+  },
+}
+
+export const Documents = {
+  listByCollection(collectionId) {
+    return getDb()
+      .prepare(`SELECT * FROM documents WHERE collection_id = ? ORDER BY created_at DESC`)
+      .all(collectionId)
+  },
+
+  get(id) {
+    return getDb().prepare(`SELECT * FROM documents WHERE id = ?`).get(id)
+  },
+
+  create({ collectionId, name, kind, size = 0, pages = null, chars = 0 }) {
+    const id = nanoid()
+    getDb()
+      .prepare(
+        `INSERT INTO documents (id, collection_id, name, kind, size, pages, chars, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, collectionId, name, kind, size, pages, chars, now())
+    Collections.touch(collectionId)
+    return this.get(id)
+  },
+
+  setStatus(id, status, { progress, error = null, chunkCount } = {}) {
+    getDb()
+      .prepare(
+        `UPDATE documents SET status = ?, error = ?,
+                progress = COALESCE(?, progress), chunk_count = COALESCE(?, chunk_count)
+          WHERE id = ?`
+      )
+      .run(status, error, progress ?? null, chunkCount ?? null, id)
+  },
+
+  remove(id) {
+    getDb().prepare(`DELETE FROM documents WHERE id = ?`).run(id)
+  },
+}
+
+export const Chunks = {
+  insertMany(documentId, chunks) {
+    const db = getDb()
+    const stmt = db.prepare(
+      `INSERT INTO chunks (document_id, idx, page, text, embedding) VALUES (?, ?, ?, ?, ?)`
+    )
+    db.transaction(() => {
+      for (const c of chunks) stmt.run(documentId, c.idx, c.page, c.text, c.embedding)
+    })()
+  },
+
+  /** All chunks of ready documents in a collection (for vector search). */
+  forCollection(collectionId) {
+    return getDb()
+      .prepare(
+        `SELECT ch.id, ch.document_id, ch.idx, ch.page, ch.text, ch.embedding, d.name AS document_name
+           FROM chunks ch
+           JOIN documents d ON d.id = ch.document_id
+          WHERE d.collection_id = ? AND d.status = 'ready'`
+      )
+      .all(collectionId)
+  },
+}
+
+/* ---------------------------- Memories ---------------------------- */
+
+export const Memories = {
+  list() {
+    return getDb().prepare(`SELECT * FROM memories ORDER BY created_at ASC`).all()
+  },
+
+  get(id) {
+    return getDb().prepare(`SELECT * FROM memories WHERE id = ?`).get(id)
+  },
+
+  count() {
+    return getDb().prepare(`SELECT COUNT(*) AS n FROM memories`).get().n
+  },
+
+  create({ content, source = 'user', chatId = null }) {
+    const id = nanoid()
+    const ts = now()
+    getDb()
+      .prepare(
+        `INSERT INTO memories (id, content, source, chat_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, content, source, chatId, ts, ts)
+    return this.get(id)
+  },
+
+  update(id, { content }) {
+    getDb().prepare(`UPDATE memories SET content = ?, updated_at = ? WHERE id = ?`).run(content, now(), id)
+    return this.get(id)
+  },
+
+  remove(id) {
+    return getDb().prepare(`DELETE FROM memories WHERE id = ?`).run(id).changes > 0
+  },
+
+  clear() {
+    getDb().prepare(`DELETE FROM memories`).run()
   },
 }

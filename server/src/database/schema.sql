@@ -110,3 +110,17 @@ CREATE TABLE IF NOT EXISTS memories (
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
+
+-- Files the model created in an answer (```file:name.ext blocks), rendered to
+-- their real format (pdf, docx, xlsx…). Kept in the encrypted database.
+CREATE TABLE IF NOT EXISTS files (
+  id          TEXT PRIMARY KEY,
+  chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  message_id  TEXT REFERENCES messages(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  mime        TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  data        BLOB NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_files_message ON files(message_id);

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { Chats, Messages, Usage, Settings } from "../database/repositories.js";
+import { Chats, Messages, Usage, Settings, Files } from "../database/repositories.js";
 import { createProvider, providerLabel } from "../providers/index.js";
 import {
   resolveModel,
@@ -11,6 +11,7 @@ import { searchCollection, buildContext } from "../documents/search.js";
 import { sanitizeOptions } from "../chat/options.js";
 import { conversationFor, summaryContext } from "../chat/compact.js";
 import { memoryContext, rememberFrom } from "../chat/memory.js";
+import { FILE_INSTRUCTIONS, parseFileBlocks, renderFile } from "../files/index.js";
 
 const router = Router();
 
@@ -102,6 +103,26 @@ async function generateTitle({ model, think, options, keepAlive, userText, answe
     timeoutMs: 45000,
   });
   return cleanTitle(raw);
+}
+
+/* ---------------------------- files ---------------------------- */
+
+// ```file:name.ext blocks in the answer → real files (pdf, docx, xlsx…).
+// A block that fails to render is listed with its error instead.
+async function createFiles(chatId, messageId, text) {
+  const blocks = parseFileBlocks(text);
+  if (!blocks.length) return null;
+  const out = [];
+  for (const block of blocks) {
+    try {
+      const file = await renderFile(block.name, block.content);
+      out.push(Files.create({ chatId, messageId, ...file }));
+    } catch (err) {
+      console.warn("[files]", block.name, err.message);
+      out.push({ name: block.name, error: "Dosya oluşturulamadı: " + err.message });
+    }
+  }
+  return out;
 }
 
 /* ------------------------- knowledge base ------------------------- */
@@ -286,7 +307,7 @@ function classifyProviderError(err, provider, model, debug = null) {
  * Edits and regenerations never delete anything: they add a sibling in the
  * conversation tree and make the new branch active.
  *
- * Events: meta, sources, notice, thinking, delta, usage, done, title, memory, error.
+ * Events: meta, sources, notice, thinking, delta, usage, done (+ files), title, memory, error.
  */
 router.post("/stream", async (req, res) => {
   const {
@@ -420,6 +441,7 @@ router.post("/stream", async (req, res) => {
     [
       typeof system === "string" ? system.trim() : "",
       memoryContext(),
+      Settings.get("fileCreation", true) ? FILE_INSTRUCTIONS : "",
       compacted ? summaryContext(compacted) : "",
     ]
       .filter(Boolean)
@@ -469,6 +491,7 @@ router.post("/stream", async (req, res) => {
 
     const { inputTokens, outputTokens, stats } = result;
     const cost = estimateCost(model, inputTokens, outputTokens);
+    const files = await createFiles(chatId, assistant.id, acc);
     Messages.update(assistant.id, {
       content: acc,
       thinking: thinkingAcc || null,
@@ -477,6 +500,7 @@ router.post("/stream", async (req, res) => {
       cost,
       stats,
       ...(sources ? { sources } : {}),
+      ...(files ? { files } : {}),
     });
     Usage.record({
       provider: model.provider,
@@ -495,6 +519,7 @@ router.post("/stream", async (req, res) => {
       outputTokens,
       cost,
       stats,
+      files,
     });
 
     // Auto-title on the first exchange: instant fallback, then (for local

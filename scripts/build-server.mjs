@@ -2,6 +2,7 @@
 //
 //   src-tauri/server-dist/server.mjs     the server bundled into one file
 //   src-tauri/server-dist/database/      schema.sql
+//   src-tauri/server-dist/fonts/         Noto Sans for generated PDFs
 //   src-tauri/server-dist/node_modules/  the native SQLCipher addon (can't be bundled)
 //   src-tauri/binaries/node-<triple>     this Node.js runtime, shipped as a Tauri sidecar
 //
@@ -13,6 +14,8 @@ import path from 'node:path'
 import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { createRequire } from 'node:module'
+import { FONT_FILES } from '../server/src/files/fonts.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = path.join(ROOT, 'src-tauri', 'server-dist')
@@ -33,7 +36,17 @@ await build({
   format: 'esm',
   target: 'node22',
   external: [NATIVE],
-  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  // CommonJS deps also expect __dirname/__filename (pdfmake's virtual fs does).
+  banner: {
+    js: [
+      "import { createRequire as __cr } from 'node:module';",
+      "import { fileURLToPath as __fu } from 'node:url';",
+      "import { dirname as __dn } from 'node:path';",
+      'const require = __cr(import.meta.url);',
+      'const __filename = __fu(import.meta.url);',
+      'const __dirname = __dn(__filename);',
+    ].join(' '),
+  },
   legalComments: 'none',
   logLevel: 'warning',
 })
@@ -41,6 +54,12 @@ fs.copyFileSync(
   path.join(ROOT, 'server', 'src', 'database', 'schema.sql'),
   path.join(OUT, 'database', 'schema.sql'),
 )
+
+fs.mkdirSync(path.join(OUT, 'fonts'))
+const require = createRequire(import.meta.url)
+for (const [name, pkgPath] of Object.entries(FONT_FILES)) {
+  fs.copyFileSync(require.resolve(pkgPath), path.join(OUT, 'fonts', name))
+}
 
 // 2. Native addon: JS wrapper + the prebuilt binary for this platform only.
 const src = path.join(ROOT, 'node_modules', NATIVE)

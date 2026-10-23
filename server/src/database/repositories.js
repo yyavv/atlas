@@ -3,7 +3,7 @@ import { getDb } from './db.js'
 
 const now = () => Date.now()
 
-const JSON_COLUMNS = ['attachments', 'stats', 'sources']
+const JSON_COLUMNS = ['attachments', 'stats', 'sources', 'files']
 
 function parseJson(value) {
   if (value == null) return null
@@ -168,6 +168,7 @@ export const Messages = {
       thinking: 'thinking',
       stats: 'stats',
       sources: 'sources',
+      files: 'files',
       provider: 'provider',
       model: 'model',
       inputTokens: 'input_tokens',
@@ -538,5 +539,24 @@ export const Memories = {
 
   clear() {
     getDb().prepare(`DELETE FROM memories`).run()
+  },
+}
+
+/* ------------------------------ Files ------------------------------ */
+
+export const Files = {
+  get(id) {
+    return getDb().prepare(`SELECT * FROM files WHERE id = ?`).get(id)
+  },
+
+  create({ chatId, messageId = null, name, mime, data }) {
+    const id = nanoid()
+    getDb()
+      .prepare(
+        `INSERT INTO files (id, chat_id, message_id, name, mime, size, data, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, chatId, messageId, name, mime, data.length, data, now())
+    return { id, name, mime, size: data.length }
   },
 }

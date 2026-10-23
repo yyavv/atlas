@@ -15,7 +15,8 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "build:server": "node scripts/build-server.mjs",
-    "app:build": "tauri build --bundles app"
+    "app:build": "tauri build --bundles app",
+    "app:install": "npm run app:build && node scripts/install-app.mjs"
   },
   "pkg": {
     "scripts": [

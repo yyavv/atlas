@@ -18,6 +18,8 @@ import Markdown from './Markdown.jsx'
 import ThinkingBlock from './ThinkingBlock.jsx'
 import Attachments from './Attachments.jsx'
 import Sources from './Sources.jsx'
+import { FilesContext } from './FileCard.jsx'
+import ExportMenu from './ExportMenu.jsx'
 import MemoryNote from './MemoryNote.jsx'
 import SummaryDivider from './SummaryDivider.jsx'
 import Logo from './Logo.jsx'
@@ -156,7 +158,9 @@ function AssistantMessage({ message, isLast }) {
         {hasThinking && <ThinkingBlock message={message} />}
 
         {message.content ? (
-          <Markdown content={message.content} />
+          <FilesContext.Provider value={{ files: message.files, streaming: isStreaming }}>
+            <Markdown content={message.content} />
+          </FilesContext.Provider>
         ) : isStreaming && !hasThinking ? (
           <div className="flex items-center gap-2.5 py-1.5 text-content-tertiary">
             <span className="typing-dots">
@@ -219,6 +223,7 @@ function AssistantMessage({ message, isLast }) {
                   onClick={() => regenerate(message.id)}
                 />
               )}
+              {message.content && !streaming && <ExportMenu messageId={message.id} />}
               {!streaming && (
                 <ActionButton icon={<Trash2 size={14} />} label="Sil" onClick={() => deleteMessage(message.id)} />
               )}

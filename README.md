@@ -58,6 +58,7 @@ stored locally in the SQLite database and never leaves your machine.
 | `npm run build` | Production build of the web frontend → `dist/` |
 | `npm run tauri:dev` | Express + the Tauri desktop window |
 | `npm run app:build` | Build `Atlas.app` (self-contained, bundles Node + server) |
+| `npm run app:install` | Build and install `Atlas.app` to `/Applications` (macOS) |
 | `npm run tauri:build` | Build all installers for this OS |
 | `npx tauri icon assets/logo.png` | Regenerate app icons from the logo |
 
@@ -162,6 +163,10 @@ their output are handled too.
   with an Ollama embedding model; link a chat to a collection and answers
   cite the excerpts they used ([1], [2] + a sources list with pages)
 - ✅ PDF attachments (text extracted per page)
+- ✅ File creation: ask for a PDF, Word, Excel, CSV or code file and the model
+  writes it in a ```` ```file:name.ext ```` block; the app renders the real file
+  (PDF/DOCX from Markdown, XLSX from tables/CSV) and shows a download card
+  (save to Downloads / open). Any answer can also be saved as PDF, Word or Markdown
 - ✅ Conversation compaction: older messages are condensed into a summary
   written by the model (manually from the context ring, or automatically at
   80% of the context) — messages stay visible and it can be undone
@@ -220,6 +225,7 @@ Override with the `ATLAS_DATA_DIR` environment variable.
 
 ```bash
 npm run app:build        # → src-tauri/target/release/bundle/macos/Atlas.app
+npm run app:install      # build + install to /Applications (quit Atlas first)
 npm run tauri:build      # all bundle formats for this OS (e.g. .app + .dmg)
 ```
 
@@ -230,7 +236,8 @@ Node.js runtime as a Tauri sidecar. On launch the app starts that server on
 `127.0.0.1:4000` and stops it on quit; the server also exits by itself if the
 app crashes. Data lives in the same app-data directory as in development.
 
-Install on macOS by copying `Atlas.app` into `/Applications`. The build is
+`app:install` copies `Atlas.app` into `/Applications` and removes the build
+copy, so Spotlight doesn't list two Atlas apps. The build is
 ad-hoc signed, which is fine on the machine that built it; to distribute it to
 other Macs you'd need a Developer ID certificate and notarization.
 

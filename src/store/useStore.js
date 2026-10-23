@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   autoLockMinutes: 0, // 0 = never (only when a password is set)
   autoCompact: true, // summarise older messages when the context is ~80% full
   memory: "auto", // long-term memory: auto | explicit (only when asked) | off
+  fileCreation: true, // models may answer with downloadable files (```file:name.ext)
 };
 
 // Appearance is mirrored to localStorage so the lock screen (shown before the
@@ -827,6 +828,7 @@ export const useStore = create((set, get) => ({
                     cost: done.cost,
                     stats: done.stats,
                     sources: m.sources,
+                    files: done.files || null,
                     streaming: false,
                   }
                 : m,

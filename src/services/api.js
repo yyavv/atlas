@@ -153,6 +153,12 @@ export const api = {
   deleteMessage: (id) => request(`/messages/${id}`, { method: "DELETE" }),
 
   // knowledge base
+  // files created by the model / exported answers (saved to ~/Downloads)
+  saveFile: (id, open = false) =>
+    request(`/files/${id}/save`, { method: "POST", body: JSON.stringify({ open }) }),
+  exportMessage: (messageId, format) =>
+    request("/files/export", { method: "POST", body: JSON.stringify({ messageId, format }) }),
+
   // long-term memory
   listMemories: () => request("/memories"),
   addMemory: (content) => request("/memories", { method: "POST", body: JSON.stringify({ content }) }),

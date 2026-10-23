@@ -181,6 +181,14 @@ function GeneralTab() {
           </div>
           <div className="py-2">
             <Toggle
+              checked={settings.fileCreation}
+              onChange={(v) => updateSetting('fileCreation', v)}
+              label="Dosya oluşturma"
+              desc="Model istendiğinde PDF, Word, Excel, CSV veya kod dosyası hazırlayabilir; sohbette indirme kartı olarak görünür."
+            />
+          </div>
+          <div className="py-2">
+            <Toggle
               checked={settings.expandThinking}
               onChange={(v) => updateSetting('expandThinking', v)}
               label="Düşünce sürecini açık göster"
